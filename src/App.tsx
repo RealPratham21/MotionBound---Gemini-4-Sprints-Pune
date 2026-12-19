@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import Phaser from 'phaser';
+import { BanterBar } from './components/BanterBar';
 import { WebcamPanel } from './components/WebcamPanel';
 import type { CpuDifficulty } from './game/ai/types';
+import { BanterController } from './game/banter/BanterController';
+import type { BanterDisplayState } from './game/banter/types';
 import { DEFAULT_GAME_CONFIG } from './game/config';
 import { WebcamGestureTracker } from './game/gestures/WebcamGestureTracker';
 import type {
@@ -61,8 +64,13 @@ export function App() {
   const sceneRef = useRef<ArenaScene | null>(null);
   const gestureInputRef = useRef<GestureInput | null>(null);
   const trackerRef = useRef<WebcamGestureTracker | null>(null);
+  const banterRef = useRef<BanterController | null>(null);
 
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(INITIAL_SNAPSHOT);
+  const [banterState, setBanterState] = useState<BanterDisplayState>(() => {
+    const temp = new BanterController({ onStateChange: () => undefined });
+    return temp.getState();
+  });
   const [webcamStatus, setWebcamStatus] = useState<WebcamStatusSnapshot>(() => {
     const tempTracker = new WebcamGestureTracker({
       gestureInput: new GestureInput(),
@@ -90,8 +98,19 @@ export function App() {
     trackerRef.current = tracker;
     setWebcamStatus(tracker.getSnapshot());
 
+    const banter = new BanterController({
+      onStateChange: (nextBanter) => setBanterState(nextBanter),
+    });
+    banterRef.current = banter;
+    setBanterState(banter.getState());
+    void banter.checkHealth();
+
     const scene = new ArenaScene({
-      onSnapshot: (next) => setSnapshot(next),
+      onSnapshot: (next) => {
+        setSnapshot(next);
+        banter.handleSnapshot(next);
+      },
+      onCombatEvent: (event) => banter.handleCombatEvent(event),
       gestureInput,
       initialInputMode: 'keyboard-mouse',
       initialCpuDifficulty: 'normal',
@@ -118,6 +137,8 @@ export function App() {
     });
 
     return () => {
+      banter.dispose();
+      banterRef.current = null;
       tracker.dispose();
       trackerRef.current = null;
       gestureInputRef.current = null;
@@ -138,6 +159,10 @@ export function App() {
 
   const handleDifficultyChange = (difficulty: CpuDifficulty) => {
     sceneRef.current?.setCpuDifficulty(difficulty);
+  };
+
+  const handleToggleBanterMute = () => {
+    banterRef.current?.toggleMute();
   };
 
   const handleEnableWebcam = async () => {
@@ -296,12 +321,12 @@ export function App() {
               <div className="overlay-card">
                 <h1>Motionbound: Rivals</h1>
                 <p className="subtitle">
-                  Phase 3 — Local CPU Rival (Offline)
+                  Phase 4 — Gemini Contextual Sledging &amp; Voice
                 </p>
                 <p className="note">
-                  Battle a deterministic local CPU rival using two-hand webcam
-                  gestures or keyboard &amp; mouse. Gemini adaptive strategy and
-                  banter come next in Phase 4.
+                  Battle VEX using two-hand webcam gestures or keyboard &amp;
+                  mouse while Gemini roasts your live combat receipts with
+                  spoken trash-talk and subtitles.
                 </p>
                 <div className="difficulty-picker">
                   <span className="difficulty-label">CPU Difficulty</span>
@@ -396,6 +421,11 @@ export function App() {
           onSelectInputMode={handleSelectInputMode}
         />
       </div>
+
+      <BanterBar
+        banter={banterState}
+        onToggleMute={handleToggleBanterMute}
+      />
 
       <footer className="controls-bar">
         <div className="controls-list">

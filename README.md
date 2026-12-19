@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Phase 3 deterministic local CPU rival implemented on branch `phase-3-cpu` (on top of merged Phases 1–2). Phases 4–6 (Gemini backend/banter, Cloud Run deployment, polish) are not implemented yet.
+**Status:** Phase 4 (Option B — Contextual Sledging & Spoken Gemini Voice Banter) implemented on branch `phase-4-banter` (on top of merged Phases 1–3). Adaptive CPU strategy (Feature A), Cloud Run deployment (Phase 5), and visual polish (Phase 6) come next.
 
 ## 1. Instructions for the coding agent
 
@@ -239,6 +239,28 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
   - No Cloud Run deployment (Phase 5).
   - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
+
+### Phase 4 — Contextual Sledging & Spoken Gemini Voice Banter (branch `phase-4-banter`)
+
+- **Implemented:**
+  - Lightweight Node/Express backend (`server/index.ts`, `server/app.ts`, `server/geminiBanterService.ts`, `server/prompts.ts`, `server/validation.ts`, `server/rateLimiter.ts`) serving `GET /api/health`, `POST /api/banter`, and (in production) static `dist/` assets on `0.0.0.0:$PORT`.
+  - Official `@google/genai` SDK (`v1beta` Interactions API) using env-configured low-latency models (`.env.example`):
+    - **Roast generation:** `GEMINI_BANTER_MODEL` (default `gemini-3.5-flash-lite`, `thinking_level: "minimal"`, optional switch to `gemini-helium`), constrained with JSON Schema `{ dialogue, spokenText, style }`, concrete combat receipts, cliché rejection, and rolling recent-line deduplication.
+    - **Spoken delivery:** `GEMINI_TTS_MODEL` (default `gemini-3.8-flash-lite-tts`) with `speech_metadata` acting directions (`style`) and subtle vocal cues (`<laugh>`, `<chuckle>`, `<sigh>`, `<scoff>`), returning `audio/wav` playable directly in the browser.
+  - Strict guardrails: telemetry schema validation & clamping, per-IP sliding-window rate limiting, per-match call cap (`15` calls), server-side timeouts, single in-flight client request with stale-response cancellation on restart, and graceful degradation (`gemini-live-voice` → `gemini-live-text` → `local-fallback` / `offline`) so combat never blocks.
+  - Combat receipt tracker (`src/game/banter/BanterTelemetryTracker.ts`) wired into `ArenaScene` tracking miss streaks, platform/cover whiffs, accuracy, shield turtling, shield breaks, empty ammo, jump spam, hit streaks, HP comebacks, input mode, and match end.
+  - Non-blocking rival voice player (`src/game/banter/BanterAudioPlayer.ts`, single-voice replacement with browser `speechSynthesis` fallback) and retro **Rival Banter subtitle bar** (`src/components/BanterBar.tsx`) with `VEX` speaker pulse, live AI status pill, and `Voice: On / Muted` toggle.
+  - Vite dev proxy (`/api` → local Express server on `API_PORT=8787`), `npm run dev` running Express + Vite concurrently, `npm run build` compiling frontend + server (`dist/` + `dist-server/`), and `npm start` serving production.
+  - Automated unit tests (`server/banter.test.ts`, `src/game/banter/BanterController.test.ts`).
+- **Local setup & commands:**
+  - Copy `.env.example` to `.env` and set `GEMINI_API_KEY=<your key>` (never commit `.env`).
+  - `npm run dev` — starts Express API (`8787`) + Vite frontend (`5173`) together.
+  - `npm test` — runs all frontend + server Vitest suites.
+  - `npm run build` — compiles frontend (`dist/`) and server (`dist-server/`).
+  - `npm start` — serves built `dist/` + `/api/*` from Express (Cloud Run ready).
+- **Observed limitations / next increments:**
+  - Live Gemini text + `gemini-3.8-flash-lite-tts` acted voice banter (`GEMINI LIVE · VOICE`) verified locally with a real `GEMINI_API_KEY`; without a key or when offline, the app transparently drops to `LOCAL FALLBACK` / `AI OFFLINE` without stalling combat.
+  - Gemini-driven adaptive CPU strategy shifts (Feature A) are deferred to a follow-up increment after Cloud Run deployment (Phase 5); the `ArenaScene.setCpuStrategyProfile` hook is already in place.
 
 ### Phase 3 — Deterministic local CPU rival (branch `phase-3-cpu`)
 

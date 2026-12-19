@@ -6,6 +6,7 @@ import type {
   CpuStrategyProfile,
 } from '../ai/types';
 import { DEFAULT_GAME_CONFIG } from '../config';
+import type { CombatTelemetryEvent } from '../banter/types';
 import { GestureInput } from '../input/GestureInput';
 import { KeyboardMouseInput } from '../input/KeyboardMouseInput';
 import { SwitchableInput } from '../input/SwitchableInput';
@@ -47,6 +48,7 @@ interface ProjectileEntity {
 
 export interface ArenaSceneCallbacks {
   onSnapshot: (snapshot: MatchSnapshot) => void;
+  onCombatEvent?: (event: CombatTelemetryEvent) => void;
   gestureInput?: GestureInput;
   initialInputMode?: InputSourceMode;
   initialCpuDifficulty?: CpuDifficulty;
@@ -222,6 +224,7 @@ export class ArenaScene extends Phaser.Scene {
       const perception = this.buildCpuPerception();
       enemyIn = this.cpuController.update(perception, dtMs);
 
+      const wasPlayerShieldLocked = this.matchState.player.shieldDepletedLock;
       stepMatchTimers(
         this.matchState,
         dtMs,
@@ -229,6 +232,9 @@ export class ArenaScene extends Phaser.Scene {
         enemyIn.shield,
         this.configData,
       );
+      if (!wasPlayerShieldLocked && this.matchState.player.shieldDepletedLock) {
+        this.emitCombatEvent({ type: 'player_shield_break' });
+      }
 
       this.applyFighterInput(this.playerEntity, playerIn);
       this.applyFighterInput(this.enemyEntity, enemyIn);
@@ -248,6 +254,7 @@ export class ArenaScene extends Phaser.Scene {
     startMatch(this.matchState);
     this.playerInput.reset();
     this.cpuController.reset();
+    this.emitCombatEvent({ type: 'match_started' });
     this.emitSnapshot(true);
   }
 
@@ -288,6 +295,7 @@ export class ArenaScene extends Phaser.Scene {
       this.configData.fighter.enemySpawn.y,
     );
 
+    this.emitCombatEvent({ type: 'match_started' });
     this.emitSnapshot(true);
   }
 
@@ -492,6 +500,9 @@ export class ArenaScene extends Phaser.Scene {
     const isGrounded = entity.body.blocked.down || entity.body.touching.down;
     if (input.jump && isGrounded) {
       entity.body.setVelocityY(-this.configData.fighter.jumpSpeed);
+      if (entity.id === 'player') {
+        this.emitCombatEvent({ type: 'player_jump' });
+      }
     }
 
     if (input.shoot && tryConsumeShot(this.matchState, entity.id, this.configData)) {
@@ -505,6 +516,14 @@ export class ArenaScene extends Phaser.Scene {
         input.aimY,
         entity.id === 'player' ? 0x7cf0ff : 0xff9b71,
       );
+      if (entity.id === 'player') {
+        this.emitCombatEvent({ type: 'player_shot_fired' });
+        if (state.ammo <= 0) {
+          this.emitCombatEvent({ type: 'player_out_of_ammo' });
+        }
+      } else {
+        this.emitCombatEvent({ type: 'enemy_shot_fired' });
+      }
     } else if (input.shoot && entity.id === 'player') {
       if (state.shieldActive) {
         this.spawnFloatingText(
@@ -514,6 +533,7 @@ export class ArenaScene extends Phaser.Scene {
           '#9deaff',
         );
       } else if (state.ammo <= 0) {
+        this.emitCombatEvent({ type: 'player_out_of_ammo' });
         this.spawnFloatingText(
           entity.rect.x,
           entity.rect.y - 52,
@@ -599,12 +619,18 @@ export class ArenaScene extends Phaser.Scene {
 
     // Stop on platforms/walls
     this.physics.add.collider(sprite, this.platforms, () => {
+      if (projectile.sprite.active && owner === 'player') {
+        this.emitCombatEvent({ type: 'player_shot_cover' });
+      }
       this.destroyProjectile(projectile);
     });
 
     // Hit opposing fighter
     const targetEntity = owner === 'player' ? this.enemyEntity : this.playerEntity;
     this.physics.add.overlap(sprite, targetEntity.rect, () => {
+      if (!projectile.sprite.active) {
+        return;
+      }
       const outcome = applyProjectileHit(
         this.matchState,
         owner,
@@ -625,6 +651,13 @@ export class ArenaScene extends Phaser.Scene {
           targetEntity.rect.y - 54,
           `-${this.configData.combat.projectileDamage}`,
           '#ff758f',
+        );
+      }
+      if (outcome === 'blocked' || outcome === 'damaged') {
+        this.emitCombatEvent(
+          owner === 'player'
+            ? { type: 'player_shot_hit', outcome }
+            : { type: 'enemy_shot_hit', outcome },
         );
       }
       this.destroyProjectile(projectile);
@@ -652,6 +685,9 @@ export class ArenaScene extends Phaser.Scene {
         proj.sprite.y > height + 32;
 
       if (proj.remainingLifetimeMs <= 0 || outOfBounds) {
+        if (proj.owner === 'player') {
+          this.emitCombatEvent({ type: 'player_shot_missed' });
+        }
         this.destroyProjectile(proj);
       }
     }
@@ -716,6 +752,10 @@ export class ArenaScene extends Phaser.Scene {
       entry.text.destroy();
     }
     this.feedbackTexts = [];
+  }
+
+  private emitCombatEvent(event: CombatTelemetryEvent): void {
+    this.callbacks.onCombatEvent?.(event);
   }
 
   private emitSnapshot(force: boolean): void {
