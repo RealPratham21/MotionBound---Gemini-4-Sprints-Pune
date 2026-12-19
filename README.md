@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Specification for a proposed MVP; nothing in this document should be assumed implemented.
+**Status:** Phase 1 combat sandbox implemented on branch `phase-1-combat-sandbox` (keyboard/mouse fallback + passive test enemy). Phases 2–6 (webcam gestures, CPU AI, Gemini, Cloud Run deployment, polish) are not implemented yet.
 
 ## 1. Instructions for the coding agent
 
@@ -217,4 +217,30 @@ Reuse the input abstraction and combat rules. Later add room codes and WebSocket
 ## 12. First instruction to the coding agent
 
 Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser project and implement a basic fixed arena with simple placeholder fighters, keyboard/mouse controls, movement, jump, aim, projectiles, shield, health, constrained ammo, match timer and win/lose/restart behavior. Ensure the game runs locally, verify the build, and provide concise manual test instructions. Keep the input layer separable for MediaPipe. Do not implement Gemini, webcam controls, full CPU AI, multiplayer or elaborate artwork yet. Stop after reporting the current status and any blockers.
+
+## 13. Current implementation status
+
+### Phase 1 — Combat sandbox (branch `phase-1-combat-sandbox`)
+
+- **Implemented:**
+  - React + TypeScript + Vite + Phaser 3 Arcade Physics scaffold with minimal dependencies (`react`, `react-dom`, `phaser`, `vitest`).
+  - Fixed 1280×720 side-view arena with floor, side walls, three raised platforms, placeholder blue player and red passive dummy enemy, aiming crosshair, aim-line indicator, shield ring, and hit/block/no-ammo floating text.
+  - Pure combat rules (`src/game/rules.ts`) decoupled from Phaser and input sources: configurable defaults (`src/game/config.ts`), 100 HP, 20 ammo, 10 HP damage, 350 ms shot cooldown, limited shield energy with depletion lock and recharge delay, 90 s match timer with HP/draw tiebreakers, KO resolution, and full restart state reset.
+  - Shared `PlayerInput` adapter interface (`src/game/input/InputAdapter.ts`) with `KeyboardMouseInput` (one-shot shoot/jump edges, blur cleanup, pointer-to-arena coordinate mapping) and `PassiveEnemyInput`.
+  - Minimal HUD shell (`src/App.tsx`) driven by throttled snapshots (no per-frame React render loop), start/end overlays, Restart button/`R`, and an explicit debug helper (`Test Enemy Shot` / `E`) to fire one projectile from the passive dummy for verifying damage, shield blocking, and defeat states.
+  - Automated unit tests (`src/game/rules.test.ts`, `src/game/input/KeyboardMouseInput.test.ts`).
+- **Local commands:**
+  - `npm install` — install dependencies
+  - `npm run dev` — start local Vite dev server (`http://localhost:5173`)
+  - `npm test` — run Vitest unit tests
+  - `npm run build` — TypeScript check (`tsc -b`) and production bundle (`vite build`)
+  - `npm run preview` — preview the built bundle locally
+- **Not yet implemented / limitations:**
+  - No webcam access or MediaPipe hand tracking (Phase 2).
+  - Enemy is passive unless manually triggered via `Test Enemy Shot (E)` (full CPU AI is Phase 3).
+  - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
+  - No Cloud Run deployment (Phase 5).
+  - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
+  - Automated browser/canvas end-to-end visual verification has not been run yet; manual playtest in a browser is recommended before starting Phase 2.
+
 
