@@ -3,6 +3,7 @@ import type {
   FighterSnapshot,
   FighterState,
   GameConfig,
+  InputSourceMode,
   MatchSnapshot,
   MatchState,
 } from './types';
@@ -297,6 +298,7 @@ function toFighterSnapshot(fighter: FighterState): FighterSnapshot {
 export function toMatchSnapshot(
   state: MatchState,
   debugShotsTriggered: number,
+  activeInputSource: InputSourceMode = 'keyboard-mouse',
 ): MatchSnapshot {
   return {
     phase: state.phase,
@@ -304,7 +306,7 @@ export function toMatchSnapshot(
     timeRemainingSeconds: Math.ceil(state.timeRemainingMs / 1000),
     player: toFighterSnapshot(state.player),
     enemy: toFighterSnapshot(state.enemy),
-    activeInputSource: 'keyboard-mouse',
+    activeInputSource,
     debugShotsTriggered,
   };
 }

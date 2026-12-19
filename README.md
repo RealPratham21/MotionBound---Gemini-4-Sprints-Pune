@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Phase 1 combat sandbox implemented on branch `phase-1-combat-sandbox` (keyboard/mouse fallback + passive test enemy). Phases 2–6 (webcam gestures, CPU AI, Gemini, Cloud Run deployment, polish) are not implemented yet.
+**Status:** Phase 2 two-hand MediaPipe gesture controls implemented on branch `phase-2-gestures` (on top of merged Phase 1 combat sandbox). Phases 3–6 (CPU AI, Gemini, Cloud Run deployment, polish) are not implemented yet.
 
 ## 1. Instructions for the coding agent
 
@@ -236,11 +236,27 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - `npm run build` — TypeScript check (`tsc -b`) and production bundle (`vite build`)
   - `npm run preview` — preview the built bundle locally
 - **Not yet implemented / limitations:**
-  - No webcam access or MediaPipe hand tracking (Phase 2).
   - Enemy is passive unless manually triggered via `Test Enemy Shot (E)` (full CPU AI is Phase 3).
   - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
   - No Cloud Run deployment (Phase 5).
   - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
-  - Automated browser/canvas end-to-end visual verification has not been run yet; manual playtest in a browser is recommended before starting Phase 2.
+
+### Phase 2 — Two-hand webcam gestures (branch `phase-2-gestures`)
+
+- **Implemented:**
+  - `@mediapipe/tasks-vision` (`1.5.0`) `GestureRecognizer` in `VIDEO` mode (`numHands: 2`), running 100% locally in the browser with GPU delegate and automatic CPU fallback.
+  - Local WASM asset sync (`scripts/sync-mediapipe-assets.mjs` via `predev`/`prebuild`) copying matching `vision_wasm_*` binaries from `node_modules/@mediapipe/tasks-vision/wasm` into `public/mediapipe/wasm/`; pretrained `gesture_recognizer.task` loaded from Google's versioned MediaPipe model URL (overridable via `VITE_MEDIAPIPE_MODEL_URL`).
+  - Pure, unit-tested gesture interpreter (`src/game/gestures/GestureInterpreter.ts`) mapping MediaPipe landmarks, handedness labels (never array indices), and native `Open_Palm` / `Closed_Fist` classes into `PlayerInput`:
+    - Left hand: smoothed horizontal offset + neutral dead zone → movement; time-based upward velocity + cooldown (blocked on reacquisition and while shielding) → jump; debounced `Closed_Fist` → shield.
+    - Right hand: speed-adaptive smoothed `Open_Palm` with micro-jitter deadband and adjustable aim sensitivity (`50%–150%`) mapped to 1280×720 arena coordinates + 60 FPS crosshair interpolation → aim; pre-clench aim lock while closing/holding fist; stable `Open_Palm` → `Closed_Fist` edge → single shot; stable `Open_Palm` required to rearm without crosshair teleporting (starts `'unarmed'` and resets on hand loss to prevent phantom shots).
+    - Brief (~1.6 s) two-hand calibration capturing neutral positions with automatic pre-mirrored handedness alignment, plus manual `Swap L/R` toggle.
+  - Throttled (~20 FPS) webcam capture + landmark/guide canvas overlay (`src/game/gestures/WebcamGestureTracker.ts`), user-initiated camera permission, full track/RAF/recognizer cleanup on stop/unmount, and `GestureInput` + `SwitchableInput` adapters (`src/game/input/`) bridging into Phaser's 60 FPS loop with staleness neutralization.
+  - Side webcam panel (`src/components/WebcamPanel.tsx`) with live preview, tracking/action badges, calibration progress, `Swap L/R`, and `Webcam Gestures` / `Keyboard + Mouse` toggle.
+  - Automated unit tests (`src/game/gestures/GestureInterpreter.test.ts`, `src/game/input/GestureInput.test.ts`).
+- **Observed limitations / pending live verification:**
+  - Live webcam lighting, handedness mirroring, simultaneous two-hand comfort, and gesture thresholds have **not** been tested against a physical camera yet; thresholds (`leftDeadZoneX`, `leftMoveRangeX`, `jumpVelocityThreshold`, `rightAimHalfSpanX/Y`) may need minor tuning after live user testing.
+  - `gesture_recognizer.task` is fetched from Google's model CDN on first camera start unless `VITE_MEDIAPIPE_MODEL_URL` points to a local copy.
+  - Inference runs on the main thread (throttled to ~20 FPS at 640×360); if older hardware shows stutter, resolution/FPS can be reduced or inference moved to a Web Worker.
+
 
 
