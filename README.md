@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Phase 6A (16-bit Retro Overworld Visuals & 8-bit Chiptune SFX) implemented on branch `phase-6-retro-visuals` (on top of merged Phases 1–4B). Cloud Run deployment (Phase 5, pending credits) and Adaptive CPU strategy (Feature A) come next.
+**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`, branch `phase-5-cloud-run`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), and Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX). Adaptive CPU strategy (Feature A) and optional Rival Creator (Feature C) can be added next.
 
 ## 1. Instructions for the coding agent
 
@@ -239,6 +239,24 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
   - No Cloud Run deployment (Phase 5).
   - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
+
+### Phase 5 — Google Cloud Run Deployment (branch `phase-5-cloud-run`)
+
+- **Implemented:**
+  - Multi-stage `Dockerfile` (Node 22 slim) building both Vite frontend + synced MediaPipe WASM (`dist/`) and compiled Express API (`dist-server/`) into a single non-root production container (`NODE_ENV=production`, `PORT=8080`, `node dist-server/index.js`).
+  - `.dockerignore` excluding `.env`, `node_modules/`, local build artifacts, and `.git/` so secrets are never uploaded to Cloud Build.
+  - Deployed to Google Cloud Run (`asia-south1`, project `gdp-event-vzwvvp`, service `motionbound-rivals`) with `GEMINI_API_KEY` stored in **GCP Secret Manager** (`gemini-api-key:latest`) and bound to the Cloud Run runtime service account.
+- **Live public HTTPS URL:** `https://motionbound-rivals-1086219815815.asia-south1.run.app`
+- **Redeploy command (from repo root):**
+  ```powershell
+  gcloud run deploy motionbound-rivals --source . --region asia-south1 --allow-unauthenticated --memory 512Mi --cpu 1 --min-instances 0 --max-instances 3 --timeout 60 --set-env-vars "NODE_ENV=production,GEMINI_BANTER_MODEL=gemini-3.5-flash-lite,GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts,GEMINI_TTS_VOICE=Puck,BANTER_MAX_CALLS_PER_MATCH=15" --set-secrets "GEMINI_API_KEY=gemini-api-key:latest" --quiet
+  ```
+- **Verified on live public HTTPS URL:**
+  - `GET /` returned `200`, `HEAD /mediapipe/wasm/vision_wasm_internal.wasm` returned `200`.
+  - `GET /api/health` returned `{"ok":true,"aiConfigured":true,"banterModel":"gemini-3.5-flash-lite","ttsModel":"gemini-3.8-flash-lite-tts","maxCallsPerMatch":15}`.
+  - Live `POST /api/banter` returned `source: "gemini-live"`, `audioStatus: "gemini-tts"`, and full `audio/wav` speech payload.
+- **Pending manual browser verification:**
+  - Open the live HTTPS URL in Chrome/Edge (including an incognito/separate profile) to manually verify camera permission prompt, two-hand tracking, spoken VEX voice playback, chiptune SFX, and full match + restart.
 
 ### Phase 6A — 16-Bit Retro Overworld Visuals & Chiptune SFX (branch `phase-6-retro-visuals`)
 

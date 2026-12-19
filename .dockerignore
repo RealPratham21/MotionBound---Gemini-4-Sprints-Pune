@@ -1,0 +1,17 @@
+# Never upload secrets, dependencies, or local build artifacts to Cloud Build
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+dist-server/
+dist-ssr/
+public/mediapipe/wasm/
+.git/
+.gitignore
+*.log
+*.tsbuildinfo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
