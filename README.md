@@ -1,0 +1,220 @@
+# Motionbound: Rivals
+
+> No controllers. No scripted rivals.
+
+**Project:** Gemini Idea Sprints — Gaming track  
+**Registration name:** Shadowbound  
+**Working product name:** Motionbound: Rivals  
+**Status:** Specification for a proposed MVP; nothing in this document should be assumed implemented.
+
+## 1. Instructions for the coding agent
+
+Read this entire document before modifying code. It is the shared product and engineering context for Antigravity, Google AI Studio, or another event-permitted development tool.
+
+- Build **one phase at a time**. Do not implement all features in the first pass.
+- First deliver a functional game with placeholder graphics, then hand controls, then the CPU, then Gemini, then deploy and polish.
+- Inspect the existing repository before scaffolding; preserve working code and avoid unnecessary rewrites.
+- Keep dependencies and architecture simple. Favor reliable, testable functionality over elaborate visual design.
+- For each phase, run the relevant build and small automated checks, provide quick manual test steps, report limitations honestly, and stop for review before starting the next phase.
+- Do not assume API access, billing, deployment, or gesture accuracy has been verified. Never claim a mock feature is working AI.
+- Use only tools permitted by the event organizers. Confirm whether the change from the shortlisted Shadowbound pitch and the working name are acceptable.
+
+## 2. Product concept
+
+Motionbound: Rivals is an original browser-based, retro pixel-art 2D arena fighting game. The player controls a fighter with two hands using an ordinary webcam, battling an adaptive and outspoken Gemini-powered rival.
+
+The left hand acts as a virtual movement controller. The right hand aims and fires. The opponent adapts its fighting behavior and delivers timely, contextual spoken banter based on what actually happened during the match. An optional later feature lets the player generate their own rival's persona and combat style using Gemini.
+
+**Core promise:** The player's hands become the controller; Gemini makes the rival feel responsive and personal.
+
+The initial scope is single-player. The architecture should make a future multiplayer mode possible without introducing networking complexity now.
+
+## 3. Gameplay and controls
+
+### Arena and match
+
+- One fixed side-view arena with a floor and a few raised platforms. Two fighters: player versus CPU.
+- Players move horizontally, jump, aim projectiles, shoot and shield. No scrolling camera required.
+- Show both health bars, player ammunition, a crosshair and match timer.
+- Implement damage, collisions, boundaries, defeat, victory and restart. Reset all transient state on restart.
+- Start with configurable values: 100 HP each, 20 player bullets, 10 HP damage per normal hit, approximately 350 ms player shot cooldown. Treat these as tuning defaults, not fixed requirements.
+- Give shields a limited duration or energy/recovery constraint. Make the CPU beatable with capped fire rate, reaction delay and imperfect aim.
+- Avoid ammo softlocks: use a clear finite match timer and HP-based tiebreaker, or limited ammo pickups. Prefer the simplest working option; the player should not have unlimited shooting.
+- Keyboard/mouse is a debug/accessibility fallback, not the central experience.
+
+### Gesture mapping
+
+| Hand | Physical input | Action |
+|---|---|---|
+| Left | Horizontal movement relative to neutral palm position | Move left/right; dead zone stops movement |
+| Left | Quick upward movement | Jump once if grounded |
+| Left | Closed fist | Shield while held, subject to game limits |
+| Right | Move an open palm | Move on-screen aim crosshair |
+| Right | Open palm → closed fist | Fire exactly one projectile toward last valid aim |
+| Right | Reopen palm | Rearm next shot |
+
+Use a brief calibration step to capture comfortable neutral positions and account for camera mirroring. Use handedness, not array indices, to distinguish hands. Map the right palm's calibrated range to the arena coordinate system, not the webcam panel or entire browser window.
+
+Use smoothed palm positions, a neutral dead zone, confidence thresholds, debouncing, time-based upward velocity and a jump cooldown. Detect shooting on a stable open-to-fist edge, not continuously while the fist is held. Freeze aim while the shooting fist is closed. Rearm only after a stable open palm; reacquisition must not cause phantom shots. Prefer native recognizer labels for open palm/closed fist rather than training a custom model.
+
+If a hand is lost, safely neutralize that hand's actions. Avoid stale movement/shielding, repeated jump or auto-fire. Display tracking status and offer recalibration. Test both hands operating simultaneously.
+
+## 4. Architecture and technology
+
+### Recommended stack
+
+- React + TypeScript + Vite: app shell, menus, calibration, HUD, webcam panel.
+- Phaser.js (Arcade Physics): 2D rendering, scene lifecycle, character physics, gravity, platforms, projectile collisions, animations.
+- `@mediapipe/tasks-vision`: Gesture Recognizer in VIDEO mode with two hands; returns live landmarks, handedness and gesture classes. Bundle compatible pretrained `.task` model + runtime/WASM assets or use reliable version-pinned asset URLs. Verify the installed version's API.
+- Node.js + Express: server-side Gemini integration and production static frontend hosting.
+- Google GenAI SDK (`@google/genai`): use an available, suitable low-latency Gemini model configured through the server environment, not a guessed hardcoded model ID.
+- Google Cloud Run: deploy one web service containing both frontend and backend; Secret Manager for production credentials.
+
+No Python backend, databases, accounts, custom ML training, remote frame processing or GPU server required for this MVP.
+
+```text
+Webcam -> MediaPipe (local browser inference) -> normalized PlayerInput
+                                               |
+Keyboard/mouse debug input --------------------+--> Phaser combat simulation
+                                                       |
+                                              summarized game telemetry
+                                                       |
+                                         HTTPS -> Express -> Gemini API
+                                                       |
+                                       validated strategy + contextual dialogue
+                                                       |
+                                      local CPU controller / audio / subtitles
+```
+
+Target ~60 FPS game rendering; start with a throttled camera-inference loop around 15–30 FPS. Avoid running synchronous inference more frequently than necessary, and keep per-frame render state out of React's component state. If performance is inadequate, reduce webcam resolution/inference rate; consider a worker if warranted. Webcam frames stay local for the baseline product.
+
+Use a common per-tick input interface for gesture input, keyboard fallback and CPU controller:
+
+```ts
+type PlayerInput = {
+  move: number; // -1 to 1
+  jump: boolean;
+  shield: boolean;
+  aimX: number;
+  aimY: number;
+  shoot: boolean; // one-shot event, not held state
+};
+```
+
+Keep game rules independent from the source of input. A practical structure is game scenes, input adapters, combat rules, bot controller, gesture recognizer, Gemini client, and a small server API. Do not build a complex ECS or multiplayer server for V1.
+
+## 5. CPU opponent: deterministic first
+
+Implement a straightforward local state machine with approach, attack, dodge, retreat and shield behaviors. For example:
+
+1. If a nearby incoming projectile presents danger, dodge or shield.
+2. If health is low and space is available, retreat.
+3. If player is in suitable range and cooldown permits, aim and fire.
+4. Otherwise, approach/reposition.
+
+Use the same movement, physics, damage and cooldown rules as the player. Make tactical decisions several times per second independent of frame rendering; use simple bounded reaction delays and inaccuracy. Make difficulty tunable.
+
+The bot must complete matches even without internet or Gemini. Gemini will later influence the existing behavior priorities, not replace local physics or directly execute code.
+
+## 6. Gemini feature roadmap
+
+Implement incrementally after the baseline game works. The first two features are prioritized; the third is optional.
+
+### A. Adaptive combat — priority 1
+
+Every ~8–10 seconds (or after a significant event subject to the same cooldown), summarize recent combat telemetry: positions/range, health, ammunition, shots/hits/misses, jumps, shields, dodges, recent strategies and major events.
+
+Request a bounded JSON response from Gemini, for example:
+
+```json
+{
+  "strategy": "defensive",
+  "preferredAction": "dodge",
+  "aggression": 0.35,
+  "dialogue": "Those shots are getting closer. Time to change things up."
+}
+```
+
+Define a schema with allowed strategy/action enums and bounded aggression. Validate and clamp all model output before use. Apply valid strategies to the deterministic controller until the next update. Do not give the model arbitrary code execution, direct HP changes, guaranteed hits or unbounded actions.
+
+Use one outstanding request per match, request timeouts, cancellation/ignore stale responses on restart, a per-match cap and a periodic cooldown. A two-minute match at ten-second intervals needs roughly 12 calls. Never block the game loop waiting for Gemini. On timeout, errors or rate limits, keep the last valid strategy or local CPU fallback and show a discreet status distinguishing live AI from fallback.
+
+### B. Contextual dialogue and sledging — priority 2
+
+Return a short dialogue in the same strategic Gemini response when appropriate rather than making a separate model call for every event.
+
+Examples:
+- Several missed shots: "At this point, the wall is your real opponent."
+- Successful dodges: "Alright, you're getting better. Let's change things up."
+- Comeback at low health: "Still standing? You've earned my respect."
+
+The dialogue should reflect actual telemetry, the rival's persona and a short recent dialogue history. Keep it competitive, playful, concise, focused on the game, non-discriminatory and non-personal. Avoid repetitive lines and excessive speech. Use subtitles and browser speech synthesis initially; provide a mute toggle, make speech non-blocking and avoid overlapping queued lines. If speech is unavailable, subtitles remain usable.
+
+**Optional extension:** Gemini-generated voice or two-way voice interaction through Gemini Live API, only after the core deployment is stable. Explicitly request microphone permission and make recording transparent; never require it for gameplay.
+
+### C. Rival Creator — priority 3 / stretch
+
+Before a match, let the player describe a rival: e.g., "An arrogant, fast-moving ranged fighter."
+
+Gemini generates a validated persona configuration with name, personality, playstyle, bounded speed/aggression/defense attributes and dialogue tone. Reuse existing original sprite choices in the MVP. The game consumes the configuration to alter actual movement/attack preferences within balanced constraints. Do not merely generate flavor text or let Gemini assign unfair stats.
+
+Generating original rival artwork/sprite sheets, additional character selection, gesture-controlled menus and online multiplayer are later extensions. No arbitrary generated code.
+
+## 7. Visual and UX direction
+
+Use the supplied gameplay concept image, if available, as **a visual reference, not a screenshot of implemented functionality**. The core layout should resemble that concept:
+
+- Main screen: fixed 2D arena with original retro pixel-art style, moonlit industrial/fantasy ruin, a few platforms, blue/cyan player and red/orange rival.
+- Webcam preview beside or inset within the arena, visible two-hand landmark tracking, concise control labels and status.
+- Readable health bars, timer, ammo indicator, crosshair and short rival dialogue strip.
+- Meaningful game feedback: shots, hits, shield effect, jump, damage, win/lose and AI connectivity.
+- Simple start/calibrate/play/restart flow. Request camera access only upon user action; clean up camera tracks and loops on exit.
+- Placeholder shapes during early phases are acceptable. Later add original sprites, sound and particle effects. No copied game characters, artwork, levels, or branding. Avoid ornamental dashboards and excessive text.
+
+## 8. Phased build plan
+
+These are rough sprint timeboxes, not promises. Complete the current phase and validate it before moving on. Drop optional polish/features if a deadline approaches.
+
+| Phase | Timebox | Deliverable and exit check |
+|---|---:|---|
+| 1 — Combat sandbox | 45 min | One arena; keyboard/mouse movement, jump, aim, shoot, shield; health/ammo, collision and match-state logic; playable against a passive test enemy. |
+| 2 — Gestures | 60 min | Both hands recognized and mapped to all five core actions; calibrate, avoid phantom shots, test hand loss and simultaneous movement/aim. |
+| 3 — CPU | 30 min | CPU moves, shoots, dodges and can win or lose; complete a real match and restart without Gemini. |
+| 4 — Gemini | 45 min | Real backend calls; validated strategy affects play; contextual subtitles and spoken banter; network failure does not freeze combat. |
+| 5 — Cloud Run | 45 min | Production build, public HTTPS URL, working webcam and live Gemini API from deployed app. |
+| 6 — Polish | 105 min | Improve original artwork, animations, sound, controls and balance. If time remains, implement Rival Creator; voice or multiplayer last. |
+
+Total nominal time: 5.5 hours. Obtain a playable, deployed build before spending time on extra features. Check Cloud Run access/billing early; do not rely on unconfirmed promotional credits.
+
+## 9. Deployment and security
+
+- Local development: one repository with clear npm scripts for dev, build and start. Document actual commands and prerequisites after implementation.
+- Use HTTPS in production (webcam permission requires a secure context; localhost is suitable for local tests).
+- Keep credentials server-side in an environment variable/Secret Manager. Provide an example environment file with placeholders only; never commit keys, expose them in Vite client variables, or return them to the browser.
+- Serve the built frontend and API from a single Cloud Run container. Listen on the provided `PORT` at `0.0.0.0`. Verify build commands, dependencies and asset paths.
+- Validate incoming telemetry, constrain output length, rate-limit public AI endpoints, enforce a server-side call budget and timeout, and avoid logging sensitive webcam/microphone data.
+- Deploy to a legitimately accessible billing-enabled project with organizer-approved resources. Smoke-test the live public URL in a separate browser profile; verify camera permission, actual AI calls, graceful fallback and restart.
+- Do not claim deployment success without verifying the public URL.
+
+## 10. Definition of done
+
+**Required submission MVP:**
+- [ ] One complete, playable match with gesture-based movement, jump, shield, aim and fire.
+- [ ] Health, constrained ammo, collisions, CPU combat and explicit win/lose/restart.
+- [ ] Real Gemini API integration that changes CPU strategy; clear evidence of live responses.
+- [ ] Contextual subtitles and, where supported, spoken combat banter.
+- [ ] Public Cloud Run URL tested independently.
+- [ ] Sensitive credentials not exposed; game continues when Gemini fails.
+
+**Optional:** Rival Creator, additional arenas or characters, two-way voice, multiplayer, gesture-only menus.
+
+Run a production build and focused tests for state transitions, cooldown/ammo rules, input edge handling and invalid Gemini responses. Manually test webcam handedness/mirroring, both hands together, accidental triggers, tracking loss, a full match, restart and the deployed URL. Record observed limitations and actual current implementation status in this file after each phase.
+
+## 11. Future multiplayer (not V1)
+
+Reuse the input abstraction and combat rules. Later add room codes and WebSockets, an authoritative server for game state/damage/ammo, bounded network updates, reconnect handling and fair validation of generated rival abilities. Keep camera tracking local for each player. Do not implement any of this until the single-player version is reliable and deployed.
+
+## 12. First instruction to the coding agent
+
+Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser project and implement a basic fixed arena with simple placeholder fighters, keyboard/mouse controls, movement, jump, aim, projectiles, shield, health, constrained ammo, match timer and win/lose/restart behavior. Ensure the game runs locally, verify the build, and provide concise manual test instructions. Keep the input layer separable for MediaPipe. Do not implement Gemini, webcam controls, full CPU AI, multiplayer or elaborate artwork yet. Stop after reporting the current status and any blockers.
+
