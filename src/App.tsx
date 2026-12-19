@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import Phaser from 'phaser';
 import { WebcamPanel } from './components/WebcamPanel';
+import type { CpuDifficulty } from './game/ai/types';
 import { DEFAULT_GAME_CONFIG } from './game/config';
 import { WebcamGestureTracker } from './game/gestures/WebcamGestureTracker';
-import type { WebcamStatusSnapshot } from './game/gestures/types';
+import type {
+  ShootTriggerMode,
+  WebcamStatusSnapshot,
+} from './game/gestures/types';
 import { GestureInput } from './game/input/GestureInput';
 import { createMatchState, toMatchSnapshot } from './game/rules';
 import { ArenaScene } from './game/scenes/ArenaScene';
@@ -25,8 +29,8 @@ function getOutcomeLabel(snapshot: MatchSnapshot): string {
 
 function getOutcomeReason(snapshot: MatchSnapshot): string {
   if (snapshot.endReason === 'ko') {
-    if (snapshot.phase === 'victory') return 'Target dummy knocked out.';
-    if (snapshot.phase === 'defeat') return 'Player HP reached 0.';
+    if (snapshot.phase === 'victory') return 'Rival CPU knocked out.';
+    if (snapshot.phase === 'defeat') return 'You were knocked out by the Rival CPU.';
     return 'Double knockout.';
   }
   if (snapshot.endReason === 'timeout_hp') {
@@ -38,9 +42,14 @@ function getOutcomeReason(snapshot: MatchSnapshot): string {
   return '';
 }
 
+const DIFFICULTY_OPTIONS: ReadonlyArray<{ value: CpuDifficulty; label: string }> = [
+  { value: 'easy', label: 'Easy' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'hard', label: 'Hard' },
+];
+
 const INITIAL_SNAPSHOT: MatchSnapshot = toMatchSnapshot(
   createMatchState(DEFAULT_GAME_CONFIG, 'ready'),
-  0,
   'keyboard-mouse',
 );
 
@@ -85,6 +94,7 @@ export function App() {
       onSnapshot: (next) => setSnapshot(next),
       gestureInput,
       initialInputMode: 'keyboard-mouse',
+      initialCpuDifficulty: 'normal',
     });
     sceneRef.current = scene;
 
@@ -126,8 +136,8 @@ export function App() {
     sceneRef.current?.restartMatch();
   };
 
-  const handleDebugShot = () => {
-    sceneRef.current?.fireDebugEnemyShot();
+  const handleDifficultyChange = (difficulty: CpuDifficulty) => {
+    sceneRef.current?.setCpuDifficulty(difficulty);
   };
 
   const handleEnableWebcam = async () => {
@@ -161,6 +171,10 @@ export function App() {
     trackerRef.current?.setAimSensitivity(sensitivity);
   };
 
+  const handleChangeShootTriggerMode = (mode: ShootTriggerMode) => {
+    trackerRef.current?.setShootTriggerMode(mode);
+  };
+
   const handleSelectInputMode = (mode: InputSourceMode) => {
     if (mode === 'gesture' && webcamStatus.lifecycle !== 'running') {
       return;
@@ -177,6 +191,8 @@ export function App() {
   const enemyHpPct = (snapshot.enemy.hp / snapshot.enemy.maxHp) * 100;
   const shieldPct =
     (snapshot.player.shieldEnergy / snapshot.player.shieldMaxEnergy) * 100;
+  const enemyShieldPct =
+    (snapshot.enemy.shieldEnergy / snapshot.enemy.shieldMaxEnergy) * 100;
 
   return (
     <div className="app-shell">
@@ -232,7 +248,12 @@ export function App() {
             <span className="hud-number">
               {snapshot.enemy.hp} / {snapshot.enemy.maxHp} HP
             </span>
-            <span className="fighter-name enemy">DUMMY ENEMY</span>
+            <span className="fighter-name-group">
+              <span className="cpu-tactic-pill">
+                {snapshot.cpu.behaviorState.toUpperCase()}
+              </span>
+              <span className="fighter-name enemy">RIVAL CPU</span>
+            </span>
           </div>
           <div className="bar-track">
             <div
@@ -241,10 +262,24 @@ export function App() {
             />
           </div>
           <div className="sub-stats right">
-            <span>Passive test target</span>
-            <span>
-              Hits taken: <strong>{snapshot.player.shotsHit}</strong>
+            <span className={snapshot.enemy.shieldLocked ? 'warn' : ''}>
+              Shield: <strong>{snapshot.enemy.shieldEnergy}%</strong>
+              {snapshot.enemy.shieldActive
+                ? ' (ACTIVE)'
+                : snapshot.enemy.shieldLocked
+                  ? ' (RECHARGING)'
+                  : ''}
             </span>
+            <span>
+              Ammo: <strong>{snapshot.enemy.ammo}</strong>/
+              {snapshot.enemy.maxAmmo}
+            </span>
+          </div>
+          <div className="bar-track slim">
+            <div
+              className={`bar-fill enemy-shield ${snapshot.enemy.shieldLocked ? 'locked' : ''}`}
+              style={{ width: `${enemyShieldPct}%` }}
+            />
           </div>
         </div>
       </header>
@@ -261,13 +296,28 @@ export function App() {
               <div className="overlay-card">
                 <h1>Motionbound: Rivals</h1>
                 <p className="subtitle">
-                  Phase 2 — Two-Hand Webcam Gestures + Keyboard Fallback
+                  Phase 3 — Local CPU Rival (Offline)
                 </p>
                 <p className="note">
-                  Enable your webcam on the right to calibrate both hands, or
-                  start right away with keyboard &amp; mouse. Enemy stays passive
-                  until Phase 3.
+                  Battle a deterministic local CPU rival using two-hand webcam
+                  gestures or keyboard &amp; mouse. Gemini adaptive strategy and
+                  banter come next in Phase 4.
                 </p>
+                <div className="difficulty-picker">
+                  <span className="difficulty-label">CPU Difficulty</span>
+                  <div className="difficulty-group" role="group" aria-label="CPU Difficulty">
+                    {DIFFICULTY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`diff-btn ${snapshot.cpu.difficulty === opt.value ? 'active' : ''}`}
+                        onClick={() => handleDifficultyChange(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="overlay-actions">
                   {webcamStatus.lifecycle !== 'running' && (
                     <button
@@ -342,6 +392,7 @@ export function App() {
           onCancelCalibration={handleCancelCalibration}
           onToggleSwapHands={handleToggleSwapHands}
           onChangeAimSensitivity={handleChangeAimSensitivity}
+          onChangeShootTriggerMode={handleChangeShootTriggerMode}
           onSelectInputMode={handleSelectInputMode}
         />
       </div>
@@ -368,15 +419,19 @@ export function App() {
           </span>
         </div>
         <div className="sandbox-actions">
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={handleDebugShot}
-            disabled={snapshot.phase !== 'playing'}
-            title="Debug helper: fires one projectile from the passive dummy toward you"
-          >
-            Test Enemy Shot (E)
-          </button>
+          <div className="footer-difficulty" role="group" aria-label="CPU Difficulty">
+            <span className="footer-diff-label">CPU:</span>
+            {DIFFICULTY_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`diff-btn compact ${snapshot.cpu.difficulty === opt.value ? 'active' : ''}`}
+                onClick={() => handleDifficultyChange(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
             className="btn ghost"

@@ -68,6 +68,23 @@ body,
   color: #ff7a66;
 }
 
+.fighter-name-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cpu-tactic-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.64rem;
+  letter-spacing: 0.08em;
+  color: #ffb89a;
+  background: rgba(255, 122, 102, 0.14);
+  border: 1px solid rgba(255, 122, 102, 0.45);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
 .hud-number {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.85rem;
@@ -106,6 +123,15 @@ body,
 }
 
 .bar-fill.shield.locked {
+  background: #ffb703;
+}
+
+.bar-fill.enemy-shield {
+  background: #ff9f70;
+  margin-left: auto;
+}
+
+.bar-fill.enemy-shield.locked {
   background: #ffb703;
 }
 
@@ -323,6 +349,49 @@ body,
   line-height: 1.35;
 }
 
+.trigger-mode-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  background: #0e1526;
+  border: 1px solid #29385a;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  color: #b5c6e8;
+}
+
+.trigger-label {
+  font-weight: 600;
+}
+
+.trigger-toggle {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  background: #0a0f1c;
+  border: 1px solid #263556;
+  border-radius: 6px;
+}
+
+.trigger-btn {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #9cb0d9;
+  cursor: pointer;
+}
+
+.trigger-btn.active {
+  background: #ff9f5a;
+  color: #101524;
+}
+
 .sensitivity-control {
   display: flex;
   flex-direction: column;
@@ -491,6 +560,60 @@ body,
   justify-content: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.difficulty-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 18px;
+}
+
+.difficulty-label {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #93a7d1;
+}
+
+.difficulty-group,
+.footer-difficulty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: #0d1322;
+  border: 1px solid #2b3b60;
+  border-radius: 8px;
+}
+
+.footer-diff-label {
+  font-size: 0.72rem;
+  color: #93a7d1;
+  padding: 0 4px 0 6px;
+}
+
+.diff-btn {
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9cb0d9;
+  cursor: pointer;
+}
+
+.diff-btn.compact {
+  font-size: 0.74rem;
+  padding: 4px 9px;
+}
+
+.diff-btn.active {
+  background: #2b3d6b;
+  color: #f4f7ff;
 }
 
 .stats-grid {

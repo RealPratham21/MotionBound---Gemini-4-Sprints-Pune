@@ -1,10 +1,54 @@
 import { describe, expect, it } from 'vitest';
 import {
   computePalmCenter,
+  computePinchRatio,
+  countExtendedFingers,
   DEFAULT_GESTURE_CALIBRATION,
   GestureInterpreter,
 } from './GestureInterpreter';
-import type { HandDetection } from './types';
+import type { HandDetection, HandLandmarkPoint } from './types';
+
+function makeHandLandmarks(
+  rawX: number,
+  y: number,
+  options: { pinched?: boolean; fingersOpen?: boolean } = {},
+): HandLandmarkPoint[] {
+  const { pinched = false, fingersOpen = true } = options;
+  const pts: HandLandmarkPoint[] = Array.from({ length: 21 }, () => ({
+    x: rawX,
+    y,
+  }));
+
+  // Rigid palm landmarks around (rawX, y) with vertical palmScale ≈ 0.14
+  pts[0] = { x: rawX, y: y + 0.08 }; // wrist
+  pts[5] = { x: rawX - 0.03, y: y - 0.02 }; // index MCP
+  pts[9] = { x: rawX, y: y - 0.06 }; // middle MCP
+  pts[13] = { x: rawX + 0.025, y: y - 0.05 }; // ring MCP
+  pts[17] = { x: rawX + 0.05, y: y - 0.02 }; // pinky MCP
+
+  // PIP and fingertip positions for 4 non-thumb fingers
+  const fingerPairs: Array<[number, number, number]> = [
+    [6, 8, -0.03],
+    [10, 12, 0],
+    [14, 16, 0.025],
+    [18, 20, 0.05],
+  ];
+  for (const [pipIdx, tipIdx, xOff] of fingerPairs) {
+    pts[pipIdx] = { x: rawX + xOff, y: y - 0.09 };
+    pts[tipIdx] = fingersOpen
+      ? { x: rawX + xOff, y: y - 0.16 }
+      : { x: rawX + xOff, y: y - 0.02 };
+  }
+
+  // Thumb tip (4) vs index tip (8)
+  if (pinched) {
+    pts[4] = { x: pts[8].x + 0.006, y: pts[8].y + 0.008 };
+  } else {
+    pts[4] = { x: rawX - 0.085, y: y - 0.04 };
+  }
+
+  return pts;
+}
 
 function makePhysicalHand(
   side: 'left' | 'right',
@@ -154,10 +198,13 @@ describe('GestureInterpreter', () => {
   });
 
   it('fires one shot on stable open->fist edge, freezes aim while closed, and prevents phantom shots on reacquisition', () => {
-    const interpreter = new GestureInterpreter({
-      arenaWidth: 1280,
-      arenaHeight: 720,
-    });
+    const interpreter = new GestureInterpreter(
+      {
+        arenaWidth: 1280,
+        arenaHeight: 720,
+      },
+      { shootTriggerMode: 'fist' },
+    );
 
     // Entering frame already in Closed_Fist must NOT cause a phantom shot
     expect(
@@ -292,7 +339,7 @@ describe('GestureInterpreter', () => {
   });
 
   it('supports simultaneous left movement and right aim + shoot', () => {
-    const interpreter = new GestureInterpreter();
+    const interpreter = new GestureInterpreter({}, { shootTriggerMode: 'fist' });
 
     // Arm right hand while left hand moves left
     for (let t = 100; t <= 250; t += 50) {
@@ -372,5 +419,125 @@ describe('GestureInterpreter', () => {
     const deltaHigh = highSens.input.aimX - 640;
 
     expect(deltaHigh).toBeGreaterThan(deltaLow * 2);
+  });
+
+  it('pinch mode (default): aims smoothly, fires once on pinch, blocks phantom shots, and rearms cleanly on release', () => {
+    const interpreter = new GestureInterpreter({
+      arenaWidth: 1280,
+      arenaHeight: 720,
+    });
+    expect(interpreter.getCalibration().shootTriggerMode).toBe('pinch');
+
+    const makePinchHand = (
+      displayX: number,
+      displayY: number,
+      pinched: boolean,
+    ): HandDetection => ({
+      handedness: 'Left', // inverted -> physical right hand
+      handednessScore: 0.95,
+      palm: { x: 1 - displayX, y: displayY },
+      gesture: 'None', // Even when MediaPipe says None, pinch works cleanly
+      gestureScore: 0,
+      landmarks: makeHandLandmarks(1 - displayX, displayY, {
+        pinched,
+        fingersOpen: true,
+      }),
+    });
+
+    // Verify geometry helpers directly
+    const openLandmarks = makeHandLandmarks(0.28, 0.52, { pinched: false });
+    const pinchedLandmarks = makeHandLandmarks(0.28, 0.52, { pinched: true });
+    expect(computePinchRatio(openLandmarks)!).toBeGreaterThan(0.5);
+    expect(computePinchRatio(pinchedLandmarks)!).toBeLessThan(0.25);
+    expect(countExtendedFingers(openLandmarks)).toBe(4);
+
+    // Entering frame already pinched must NOT trigger a phantom shot
+    expect(
+      interpreter.processFrame([makePinchHand(0.72, 0.52, true)], 100).input
+        .shoot,
+    ).toBe(false);
+    expect(
+      interpreter.processFrame([makePinchHand(0.72, 0.52, true)], 160).input
+        .shoot,
+    ).toBe(false);
+
+    // Separate fingers to arm and aim at center
+    interpreter.processFrame([makePinchHand(0.72, 0.52, false)], 220);
+    const armed = interpreter.processFrame(
+      [makePinchHand(0.72, 0.52, false)],
+      270,
+    );
+    expect(armed.rightShootState).toBe('armed');
+    expect(armed.input.aimX).toBeCloseTo(640, 0);
+    expect(armed.input.aimY).toBeCloseTo(360, 0);
+
+    // Pinch fires 1 shot and freezes aim even if hand shifts slightly
+    const fired = interpreter.processFrame(
+      [makePinchHand(0.85, 0.7, true)],
+      320,
+    );
+    expect(fired.input.shoot).toBe(true);
+    expect(fired.rightShootState).toBe('fired');
+    expect(fired.input.aimX).toBeCloseTo(640, 0);
+    expect(fired.input.aimY).toBeCloseTo(360, 0);
+
+    // Holding pinch does NOT auto-fire
+    expect(
+      interpreter.processFrame([makePinchHand(0.85, 0.7, true)], 370).input
+        .shoot,
+    ).toBe(false);
+
+    // Releasing pinch immediately rearms for snappy follow-up shots
+    const released = interpreter.processFrame(
+      [makePinchHand(0.72, 0.52, false)],
+      420,
+    );
+    expect(released.rightShootState).toBe('armed');
+
+    // Second pinch fires cleanly
+    const secondShot = interpreter.processFrame(
+      [makePinchHand(0.72, 0.52, true)],
+      470,
+    );
+    expect(secondShot.input.shoot).toBe(true);
+  });
+
+  it('fist mode rearms cleanly via finger landmarks even when MediaPipe outputs None', () => {
+    const interpreter = new GestureInterpreter(
+      { arenaWidth: 1280, arenaHeight: 720 },
+      { shootTriggerMode: 'fist' },
+    );
+
+    const openWithNoneLabel: HandDetection = {
+      handedness: 'Left',
+      handednessScore: 0.95,
+      palm: { x: 1 - 0.72, y: 0.52 },
+      gesture: 'None',
+      gestureScore: 0.1,
+      landmarks: makeHandLandmarks(1 - 0.72, 0.52, { fingersOpen: true }),
+    };
+
+    // Arm via landmark-confirmed open hand even if canned classifier says None
+    interpreter.processFrame([openWithNoneLabel], 100);
+    const armed = interpreter.processFrame([openWithNoneLabel], 160);
+    expect(armed.rightShootState).toBe('armed');
+
+    // Close fist to fire
+    const fistDet: HandDetection = {
+      handedness: 'Left',
+      handednessScore: 0.95,
+      palm: { x: 1 - 0.72, y: 0.52 },
+      gesture: 'Closed_Fist',
+      gestureScore: 0.85,
+      landmarks: makeHandLandmarks(1 - 0.72, 0.52, { fingersOpen: false }),
+    };
+    const fired = interpreter.processFrame([fistDet], 220);
+    expect(fired.input.shoot).toBe(true);
+    expect(fired.rightShootState).toBe('fired');
+
+    // Unfist with MediaPipe hesitating on "None" -> still rearms smoothly without stalling
+    interpreter.processFrame([openWithNoneLabel], 280);
+    const rearmed = interpreter.processFrame([openWithNoneLabel], 340);
+    expect(rearmed.rightShootState).toBe('armed');
   });
 });

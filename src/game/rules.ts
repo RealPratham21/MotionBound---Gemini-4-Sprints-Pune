@@ -1,4 +1,5 @@
 import type {
+  CpuStatusSnapshot,
   FighterId,
   FighterSnapshot,
   FighterState,
@@ -295,10 +296,16 @@ function toFighterSnapshot(fighter: FighterState): FighterSnapshot {
   };
 }
 
+const DEFAULT_CPU_STATUS: CpuStatusSnapshot = {
+  difficulty: 'normal',
+  behaviorState: 'approach',
+  strategy: 'balanced',
+};
+
 export function toMatchSnapshot(
   state: MatchState,
-  debugShotsTriggered: number,
   activeInputSource: InputSourceMode = 'keyboard-mouse',
+  cpu: CpuStatusSnapshot = DEFAULT_CPU_STATUS,
 ): MatchSnapshot {
   return {
     phase: state.phase,
@@ -307,6 +314,6 @@ export function toMatchSnapshot(
     player: toFighterSnapshot(state.player),
     enemy: toFighterSnapshot(state.enemy),
     activeInputSource,
-    debugShotsTriggered,
+    cpu,
   };
 }

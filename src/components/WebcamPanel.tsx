@@ -1,5 +1,8 @@
 import type { RefObject } from 'react';
-import type { WebcamStatusSnapshot } from '../game/gestures/types';
+import type {
+  ShootTriggerMode,
+  WebcamStatusSnapshot,
+} from '../game/gestures/types';
 import type { InputSourceMode } from '../game/types';
 
 interface WebcamPanelProps {
@@ -13,6 +16,7 @@ interface WebcamPanelProps {
   onCancelCalibration: () => void;
   onToggleSwapHands: () => void;
   onChangeAimSensitivity: (sensitivity: number) => void;
+  onChangeShootTriggerMode: (mode: ShootTriggerMode) => void;
   onSelectInputMode: (mode: InputSourceMode) => void;
 }
 
@@ -44,6 +48,7 @@ export function WebcamPanel({
   onCancelCalibration,
   onToggleSwapHands,
   onChangeAimSensitivity,
+  onChangeShootTriggerMode,
   onSelectInputMode,
 }: WebcamPanelProps) {
   const isBusy =
@@ -179,6 +184,26 @@ export function WebcamPanel({
 
       <div className="calibration-note">{status.calibrationStatus.message}</div>
 
+      <div className="trigger-mode-row">
+        <span className="trigger-label">Fire Trigger</span>
+        <div className="trigger-toggle" role="group" aria-label="Right Hand Fire Trigger">
+          <button
+            type="button"
+            className={`trigger-btn ${status.calibration.shootTriggerMode === 'pinch' ? 'active' : ''}`}
+            onClick={() => onChangeShootTriggerMode('pinch')}
+          >
+            Pinch
+          </button>
+          <button
+            type="button"
+            className={`trigger-btn ${status.calibration.shootTriggerMode === 'fist' ? 'active' : ''}`}
+            onClick={() => onChangeShootTriggerMode('fist')}
+          >
+            Fist
+          </button>
+        </div>
+      </div>
+
       <label className="sensitivity-control">
         <div className="sensitivity-head">
           <span>Right-Hand Aim Sensitivity</span>
@@ -247,7 +272,11 @@ export function WebcamPanel({
         </div>
         <div className="guide-row">
           <span className="hand-tag right">R</span>
-          <span>Open palm = Aim · Palm→Fist = 1 Shot · Reopen = Rearm</span>
+          <span>
+            {status.calibration.shootTriggerMode === 'pinch'
+              ? 'Move hand = Aim · Thumb+Index Pinch = 1 Shot · Release = Rearm'
+              : 'Open palm = Aim · Palm→Fist = 1 Shot · Reopen = Rearm'}
+          </span>
         </div>
       </div>
     </aside>
