@@ -13,6 +13,7 @@ import type {
   HandDetection,
   HandLandmarkPoint,
   HandTrackingStatus,
+  ShootTriggerMode,
   WebcamStatusSnapshot,
   WebcamTrackerLifecycle,
 } from './types';
@@ -302,6 +303,12 @@ export class WebcamGestureTracker {
     this.emitStatus(true);
   }
 
+  setShootTriggerMode(mode: ShootTriggerMode): void {
+    this.interpreter.setShootTriggerMode(mode);
+    this.gestureInput.reset();
+    this.emitStatus(true);
+  }
+
   resetTransientState(): void {
     this.interpreter.resetTransientState();
     this.gestureInput.reset();
@@ -476,6 +483,8 @@ export class WebcamGestureTracker {
         calibration.mirrorCamera,
         accent,
         label,
+        !isLeft && calibration.shootTriggerMode === 'pinch',
+        rightStatus.gesture === 'Pinch',
       );
     }
   }
@@ -532,6 +541,8 @@ export class WebcamGestureTracker {
     mirrorCamera: boolean,
     color: string,
     label: string,
+    highlightPinch: boolean,
+    isPinched: boolean,
   ): void {
     const toX = (x: number) => (mirrorCamera ? 1 - x : x) * width;
     const toY = (y: number) => y * height;
@@ -554,6 +565,27 @@ export class WebcamGestureTracker {
     for (const pt of landmarks) {
       ctx.beginPath();
       ctx.arc(toX(pt.x), toY(pt.y), 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (highlightPinch && landmarks[4] && landmarks[8]) {
+      const tx = toX(landmarks[4].x);
+      const ty = toY(landmarks[4].y);
+      const ix = toX(landmarks[8].x);
+      const iy = toY(landmarks[8].y);
+      const pinchColor = isPinched ? '#ffd166' : '#7cf0ff';
+
+      ctx.strokeStyle = pinchColor;
+      ctx.lineWidth = isPinched ? 3.5 : 2;
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(ix, iy);
+      ctx.stroke();
+
+      ctx.fillStyle = pinchColor;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 5, 0, Math.PI * 2);
+      ctx.arc(ix, iy, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -616,6 +648,7 @@ export class WebcamGestureTracker {
       calProgressBucket,
       snapshot.calibration.invertHandedness ? 1 : 0,
       Math.round(snapshot.calibration.aimSensitivity * 100),
+      snapshot.calibration.shootTriggerMode,
     ].join('|');
 
     if (force || (key !== this.lastStatusKey && nowMs - this.lastStatusEmitMs >= 70)) {

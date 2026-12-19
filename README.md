@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Phase 2 two-hand MediaPipe gesture controls implemented on branch `phase-2-gestures` (on top of merged Phase 1 combat sandbox). Phases 3–6 (CPU AI, Gemini, Cloud Run deployment, polish) are not implemented yet.
+**Status:** Phase 3 deterministic local CPU rival implemented on branch `phase-3-cpu` (on top of merged Phases 1–2). Phases 4–6 (Gemini backend/banter, Cloud Run deployment, polish) are not implemented yet.
 
 ## 1. Instructions for the coding agent
 
@@ -236,10 +236,21 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - `npm run build` — TypeScript check (`tsc -b`) and production bundle (`vite build`)
   - `npm run preview` — preview the built bundle locally
 - **Not yet implemented / limitations:**
-  - Enemy is passive unless manually triggered via `Test Enemy Shot (E)` (full CPU AI is Phase 3).
   - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
   - No Cloud Run deployment (Phase 5).
   - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
+
+### Phase 3 — Deterministic local CPU rival (branch `phase-3-cpu`)
+
+- **Implemented:**
+  - Pure deterministic CPU state machine (`src/game/ai/CpuController.ts`, `src/game/ai/types.ts`) running offline with `dodge`, `shield`, `retreat`, `attack`, and `approach` behaviors via the same `PlayerInput` interface and combat rules (100 HP, 20 ammo, cooldowns, shield energy/lock, collisions) as the human player.
+  - Incoming projectile threat prediction with bounded reaction delay, platform line-of-sight checks, wall/corner escape logic, capped fire pacing, and bounded angular aim spread so matches are genuinely beatable with webcam gestures or keyboard/mouse.
+  - Tunable difficulty presets (`Easy`, `Normal`, `Hard`) selectable from the Start screen and footer, plus a Phase-4-ready `CpuStrategyProfile` hook (`strategy`, `preferredAction`, `aggression`) exposed on `ArenaScene`.
+  - Updated rival HUD showing `RIVAL CPU`, live tactical state pill, CPU ammo, and CPU shield bar; clean AI state reset on start/restart.
+  - Automated unit tests (`src/game/ai/CpuController.test.ts`).
+- **Observed limitations / pending live playtest:**
+  - Difficulty pacing (`Easy`/`Normal`/`Hard`) and aim spread are tuned analytically and verified by unit tests, but have not been live-playtested across full webcam matches yet—feel free to tweak difficulty or ask for tuning after playing a couple of rounds.
+  - CPU runs purely on local deterministic heuristics for now; Gemini-driven adaptive strategy shifts and spoken banter come in Phase 4.
 
 ### Phase 2 — Two-hand webcam gestures (branch `phase-2-gestures`)
 
@@ -248,7 +259,7 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - Local WASM asset sync (`scripts/sync-mediapipe-assets.mjs` via `predev`/`prebuild`) copying matching `vision_wasm_*` binaries from `node_modules/@mediapipe/tasks-vision/wasm` into `public/mediapipe/wasm/`; pretrained `gesture_recognizer.task` loaded from Google's versioned MediaPipe model URL (overridable via `VITE_MEDIAPIPE_MODEL_URL`).
   - Pure, unit-tested gesture interpreter (`src/game/gestures/GestureInterpreter.ts`) mapping MediaPipe landmarks, handedness labels (never array indices), and native `Open_Palm` / `Closed_Fist` classes into `PlayerInput`:
     - Left hand: smoothed horizontal offset + neutral dead zone → movement; time-based upward velocity + cooldown (blocked on reacquisition and while shielding) → jump; debounced `Closed_Fist` → shield.
-    - Right hand: speed-adaptive smoothed `Open_Palm` with micro-jitter deadband and adjustable aim sensitivity (`50%–150%`) mapped to 1280×720 arena coordinates + 60 FPS crosshair interpolation → aim; pre-clench aim lock while closing/holding fist; stable `Open_Palm` → `Closed_Fist` edge → single shot; stable `Open_Palm` required to rearm without crosshair teleporting (starts `'unarmed'` and resets on hand loss to prevent phantom shots).
+    - Right hand: speed-adaptive smoothed aiming with micro-jitter deadband, adjustable aim sensitivity (`50%–150%`), and 60 FPS crosshair interpolation mapped to 1280×720 arena coordinates; **Thumb+Index Pinch (default)** or **Open Palm → Closed Fist** selectable via the `Fire Trigger` toggle (with landmark-assisted open-hand fallback so quick unfisting never stalls aiming/rearming), pre-trigger aim lock, and `'unarmed'` reset on hand loss to prevent phantom shots.
     - Brief (~1.6 s) two-hand calibration capturing neutral positions with automatic pre-mirrored handedness alignment, plus manual `Swap L/R` toggle.
   - Throttled (~20 FPS) webcam capture + landmark/guide canvas overlay (`src/game/gestures/WebcamGestureTracker.ts`), user-initiated camera permission, full track/RAF/recognizer cleanup on stop/unmount, and `GestureInput` + `SwitchableInput` adapters (`src/game/input/`) bridging into Phaser's 60 FPS loop with staleness neutralization.
   - Side webcam panel (`src/components/WebcamPanel.tsx`) with live preview, tracking/action badges, calibration progress, `Swap L/R`, and `Webcam Gestures` / `Keyboard + Mouse` toggle.

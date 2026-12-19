@@ -11,11 +11,19 @@ import type {
   HandTrackingStatus,
   NormalizedPoint,
   RightHandShootState,
+  ShootTriggerMode,
 } from './types';
 
 // Wrist (0) + index/middle/ring/pinky MCP knuckles form a rigid palm core
-// that stays stable when fingers curl into a fist.
+// that stays stable when fingers curl or pinch.
 const PALM_LANDMARK_INDICES = [0, 5, 9, 13, 17] as const;
+
+const FINGER_TIP_PIP_PAIRS: ReadonlyArray<readonly [number, number]> = [
+  [8, 6],   // Index
+  [12, 10], // Middle
+  [16, 14], // Ring
+  [20, 18], // Pinky
+];
 
 export const DEFAULT_GESTURE_CALIBRATION: GestureCalibration = {
   calibrated: false,
@@ -31,11 +39,13 @@ export const DEFAULT_GESTURE_CALIBRATION: GestureCalibration = {
   rightAimHalfSpanX: 0.24,
   rightAimHalfSpanY: 0.2,
   aimSensitivity: 1.0,
+  shootTriggerMode: 'pinch',
 };
 
 export const DEFAULT_GESTURE_INTERPRETER_CONFIG: GestureInterpreterConfig = {
   arenaWidth: DEFAULT_GAME_CONFIG.arena.width,
   arenaHeight: DEFAULT_GAME_CONFIG.arena.height,
+  frameAspectRatio: 16 / 9,
   minHandednessConfidence: 0.55,
   minGestureConfidence: 0.45,
   leftSmoothingTauMs: 55,
@@ -49,8 +59,13 @@ export const DEFAULT_GESTURE_INTERPRETER_CONFIG: GestureInterpreterConfig = {
   jumpCooldownMs: 420,
   shieldEngageDebounceMs: 50,
   shieldReleaseDebounceMs: 75,
-  shootArmStableMs: 50,
+  shootArmStableMs: 45,
   shootFireStableMs: 35,
+  pinchCloseRatio: 0.34,
+  pinchInstantCloseRatio: 0.27,
+  pinchOpenRatio: 0.5,
+  pinchFireStableMs: 30,
+  pinchArmStableMs: 40,
   calibrationDurationMs: 1600,
   calibrationMinSamples: 10,
   maxStepDtMs: 250,
@@ -58,6 +73,79 @@ export const DEFAULT_GESTURE_INTERPRETER_CONFIG: GestureInterpreterConfig = {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function aspectDistance(
+  a: HandLandmarkPoint,
+  b: HandLandmarkPoint,
+  aspectRatio: number,
+): number {
+  const dx = (a.x - b.x) * aspectRatio;
+  const dy = a.y - b.y;
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Returns scale-invariant thumb-tip (4) to index-tip (8) distance divided by
+ * palm size, accounting for camera aspect ratio. Smaller values = tighter pinch.
+ */
+export function computePinchRatio(
+  landmarks?: HandLandmarkPoint[],
+  aspectRatio = 16 / 9,
+): number | null {
+  if (!landmarks || landmarks.length < 18) {
+    return null;
+  }
+  const wrist = landmarks[0];
+  const thumbTip = landmarks[4];
+  const indexMcp = landmarks[5];
+  const indexTip = landmarks[8];
+  const middleMcp = landmarks[9];
+  const pinkyMcp = landmarks[17];
+
+  if (!wrist || !thumbTip || !indexMcp || !indexTip || !middleMcp || !pinkyMcp) {
+    return null;
+  }
+
+  const palmLength = aspectDistance(wrist, middleMcp, aspectRatio);
+  const palmWidth = aspectDistance(indexMcp, pinkyMcp, aspectRatio);
+  const palmScale = Math.max(palmLength, palmWidth);
+  if (palmScale < 0.02) {
+    return null;
+  }
+
+  return aspectDistance(thumbTip, indexTip, aspectRatio) / palmScale;
+}
+
+/**
+ * Counts how many of the 4 non-thumb fingers are extended based on tip vs PIP
+ * distance from the wrist. Used as a fallback when MediaPipe's canned gesture
+ * classifier outputs "None" during quick fist/unfist transitions.
+ */
+export function countExtendedFingers(
+  landmarks?: HandLandmarkPoint[],
+  aspectRatio = 16 / 9,
+): number | null {
+  if (!landmarks || landmarks.length < 21) {
+    return null;
+  }
+  const wrist = landmarks[0];
+  if (!wrist) {
+    return null;
+  }
+
+  let extended = 0;
+  for (const [tipIdx, pipIdx] of FINGER_TIP_PIP_PAIRS) {
+    const tip = landmarks[tipIdx];
+    const pip = landmarks[pipIdx];
+    if (!tip || !pip) continue;
+    const tipDist = aspectDistance(wrist, tip, aspectRatio);
+    const pipDist = aspectDistance(wrist, pip, aspectRatio);
+    if (tipDist > pipDist * 1.12) {
+      extended += 1;
+    }
+  }
+  return extended;
 }
 
 function emaSmooth(
@@ -255,6 +343,14 @@ export class GestureInterpreter {
 
   setAimSensitivity(sensitivity: number): void {
     this.calibration.aimSensitivity = clamp(sensitivity, 0.5, 1.5);
+  }
+
+  setShootTriggerMode(mode: ShootTriggerMode): void {
+    if (this.calibration.shootTriggerMode === mode) {
+      return;
+    }
+    this.calibration.shootTriggerMode = mode;
+    this.clearRightHandState();
   }
 
   resetTransientState(): void {
@@ -639,12 +735,204 @@ export class GestureInterpreter {
       };
     }
 
-    const isOpenPalm =
+    if (this.calibration.shootTriggerMode === 'pinch') {
+      return this.processRightHandPinch(det, displayPalm, dtMs);
+    }
+    return this.processRightHandFist(det, displayPalm, dtMs);
+  }
+
+  private updateRightHandAim(displayPalm: NormalizedPoint, dtMs: number): void {
+    if (this.rightSmoothed === null) {
+      this.rightSmoothed = { ...displayPalm };
+    } else {
+      const deltaX = displayPalm.x - this.rightSmoothed.x;
+      const deltaY = displayPalm.y - this.rightSmoothed.y;
+      const distance = Math.hypot(deltaX, deltaY);
+
+      if (distance > this.config.rightJitterDeadband) {
+        const speed = dtMs > 0 ? distance / (dtMs / 1000) : 0;
+        const speedRatio = clamp(
+          speed / Math.max(0.05, this.config.rightFastSpeedThreshold),
+          0,
+          1,
+        );
+        const adaptiveTauMs =
+          this.config.rightSmoothingMaxTauMs -
+          speedRatio *
+            (this.config.rightSmoothingMaxTauMs -
+              this.config.rightSmoothingMinTauMs);
+
+        this.rightSmoothed = emaSmooth(
+          this.rightSmoothed,
+          displayPalm,
+          dtMs,
+          adaptiveTauMs,
+        );
+      }
+    }
+
+    // Preserve previous stable aim so pinching or clenching locks onto pre-trigger aim.
+    const mapped = this.mapRightPalmToArena(this.rightSmoothed);
+    if (this.hasPrevStableAim) {
+      this.prevStableAimX = this.lastValidAimX;
+      this.prevStableAimY = this.lastValidAimY;
+    } else {
+      this.prevStableAimX = mapped.x;
+      this.prevStableAimY = mapped.y;
+      this.hasPrevStableAim = true;
+    }
+    this.lastValidAimX = mapped.x;
+    this.lastValidAimY = mapped.y;
+  }
+
+  private processRightHandPinch(
+    det: HandDetection,
+    displayPalm: NormalizedPoint,
+    dtMs: number,
+  ): {
+    aimX: number;
+    aimY: number;
+    shoot: boolean;
+    status: HandTrackingStatus;
+  } {
+    const pinchRatio = computePinchRatio(
+      det.landmarks,
+      this.config.frameAspectRatio,
+    );
+
+    const isPinched =
+      pinchRatio !== null && pinchRatio <= this.config.pinchCloseRatio;
+    const isInstantPinch =
+      pinchRatio !== null && pinchRatio <= this.config.pinchInstantCloseRatio;
+    const isOpen =
+      pinchRatio !== null
+        ? pinchRatio >= this.config.pinchOpenRatio
+        : det.gesture === 'Open_Palm' &&
+          det.gestureScore >= this.config.minGestureConfidence;
+
+    const isFirstPinchFrame = isPinched && !this.rightFistSeenPrevFrame;
+
+    if (isOpen) {
+      this.rightFistSeenPrevFrame = false;
+      this.rightFistStableMs = 0;
+      if (this.rightOpenSeenPrevFrame) {
+        this.rightOpenStableMs += dtMs;
+      } else {
+        this.rightOpenSeenPrevFrame = true;
+        this.rightOpenStableMs = 0;
+      }
+    } else if (isPinched) {
+      this.rightOpenSeenPrevFrame = false;
+      this.rightOpenStableMs = 0;
+      if (this.rightFistSeenPrevFrame) {
+        this.rightFistStableMs += dtMs;
+      } else {
+        this.rightFistSeenPrevFrame = true;
+        this.rightFistStableMs = 0;
+      }
+    } else {
+      // Mid-transition between open and pinch: keep aim smooth, don't advance hold timers
+      this.rightOpenSeenPrevFrame = false;
+      this.rightOpenStableMs = 0;
+      this.rightFistSeenPrevFrame = false;
+      this.rightFistStableMs = 0;
+    }
+
+    // Freeze aim ONLY while actually pinched; resume smooth aiming immediately on release
+    if (!isPinched) {
+      this.updateRightHandAim(displayPalm, dtMs);
+    }
+
+    let shoot = false;
+    if (this.rightShootState === 'unarmed') {
+      // Require stable open fingers before first shot (blocks phantom shots on reacquisition)
+      if (isOpen && this.rightOpenStableMs >= this.config.pinchArmStableMs) {
+        this.rightShootState = 'armed';
+      }
+    } else if (this.rightShootState === 'armed') {
+      if (isFirstPinchFrame && this.hasPrevStableAim) {
+        this.lastValidAimX = this.prevStableAimX;
+        this.lastValidAimY = this.prevStableAimY;
+      }
+      if (
+        isInstantPinch ||
+        (isPinched && this.rightFistStableMs >= this.config.pinchFireStableMs)
+      ) {
+        shoot = true;
+        this.rightShootState = 'fired';
+      }
+    } else if (this.rightShootState === 'fired') {
+      // Hysteresis: rearm cleanly as soon as thumb and index separate past pinchOpenRatio
+      if (isOpen) {
+        this.rightShootState = 'armed';
+      }
+    }
+
+    let actionLabel = 'OPEN FINGERS';
+    if (shoot) {
+      actionLabel = 'FIRE!';
+    } else if (this.rightShootState === 'armed') {
+      actionLabel = isPinched ? 'PINCHING...' : 'PINCH TO SHOOT';
+    } else if (this.rightShootState === 'fired') {
+      actionLabel = 'RELEASE PINCH';
+    }
+
+    const gestureDisplay =
+      pinchRatio !== null
+        ? isPinched
+          ? 'Pinch'
+          : isOpen
+            ? 'Open'
+            : 'Mid'
+        : det.gesture;
+
+    return {
+      aimX: this.lastValidAimX,
+      aimY: this.lastValidAimY,
+      shoot,
+      status: {
+        tracked: true,
+        gesture: gestureDisplay,
+        gestureScore: det.gestureScore,
+        palm: this.rightSmoothed ? { ...this.rightSmoothed } : { ...displayPalm },
+        actionLabel,
+      },
+    };
+  }
+
+  private processRightHandFist(
+    det: HandDetection,
+    displayPalm: NormalizedPoint,
+    dtMs: number,
+  ): {
+    aimX: number;
+    aimY: number;
+    shoot: boolean;
+    status: HandTrackingStatus;
+  } {
+    const extendedFingers = countExtendedFingers(
+      det.landmarks,
+      this.config.frameAspectRatio,
+    );
+
+    const nativeOpen =
       det.gesture === 'Open_Palm' &&
       det.gestureScore >= this.config.minGestureConfidence;
-    const isClosedFist =
+    const nativeClosed =
       det.gesture === 'Closed_Fist' &&
       det.gestureScore >= this.config.minGestureConfidence;
+
+    // Prefer native MediaPipe labels; fall back to finger extension landmarks when
+    // MediaPipe outputs "None" during quick fist/unfist transitions so aiming & rearming never stall.
+    const isClosedFist =
+      nativeClosed ||
+      (det.gesture !== 'Open_Palm' &&
+        extendedFingers !== null &&
+        extendedFingers === 0);
+    const isOpenPalm =
+      nativeOpen ||
+      (!isClosedFist && extendedFingers !== null && extendedFingers >= 3);
+
     const isFirstFistFrame = isClosedFist && !this.rightFistSeenPrevFrame;
 
     if (isOpenPalm) {
@@ -672,55 +960,12 @@ export class GestureInterpreter {
       this.rightFistStableMs = 0;
     }
 
-    // Only move crosshair when right hand is showing an open palm and is NOT
-    // in the post-shot 'fired' freeze state. Use speed-adaptive smoothing + a
-    // small jitter deadband so aiming stays calm when steady and snappy on sweeps.
-    if (isOpenPalm && this.rightShootState !== 'fired') {
-      if (this.rightSmoothed === null) {
-        this.rightSmoothed = { ...displayPalm };
-      } else {
-        const deltaX = displayPalm.x - this.rightSmoothed.x;
-        const deltaY = displayPalm.y - this.rightSmoothed.y;
-        const distance = Math.hypot(deltaX, deltaY);
-
-        if (distance > this.config.rightJitterDeadband) {
-          const speed = dtMs > 0 ? distance / (dtMs / 1000) : 0;
-          const speedRatio = clamp(
-            speed / Math.max(0.05, this.config.rightFastSpeedThreshold),
-            0,
-            1,
-          );
-          const adaptiveTauMs =
-            this.config.rightSmoothingMaxTauMs -
-            speedRatio *
-              (this.config.rightSmoothingMaxTauMs -
-                this.config.rightSmoothingMinTauMs);
-
-          this.rightSmoothed = emaSmooth(
-            this.rightSmoothed,
-            displayPalm,
-            dtMs,
-            adaptiveTauMs,
-          );
-        }
-      }
-
-      // Preserve previous stable open-palm aim so clenching into a fist locks
-      // onto pre-clench aim instead of pulling slightly on the final frame.
-      const mapped = this.mapRightPalmToArena(this.rightSmoothed);
-      if (this.hasPrevStableAim) {
-        this.prevStableAimX = this.lastValidAimX;
-        this.prevStableAimY = this.lastValidAimY;
-      } else {
-        this.prevStableAimX = mapped.x;
-        this.prevStableAimY = mapped.y;
-        this.hasPrevStableAim = true;
-      }
-      this.lastValidAimX = mapped.x;
-      this.lastValidAimY = mapped.y;
+    // Freeze aim ONLY while closed fist; allow smooth aim tracking as soon as fingers open
+    if (!isClosedFist && isOpenPalm) {
+      this.updateRightHandAim(displayPalm, dtMs);
     }
 
-    // One-shot open-palm -> closed-fist edge detection with stable rearm.
+    // One-shot open-palm -> closed-fist edge detection with smooth rearm.
     let shoot = false;
     if (this.rightShootState === 'unarmed') {
       if (isOpenPalm && this.rightOpenStableMs >= this.config.shootArmStableMs) {
@@ -728,13 +973,17 @@ export class GestureInterpreter {
       }
     } else if (this.rightShootState === 'armed') {
       if (isFirstFistFrame && this.hasPrevStableAim) {
-        // First frame of fist transition: lock onto pre-clench aim to prevent clench jerk
         this.lastValidAimX = this.prevStableAimX;
         this.lastValidAimY = this.prevStableAimY;
       }
+      const highConfidenceFist =
+        nativeClosed &&
+        det.gestureScore >= 0.72 &&
+        extendedFingers !== null &&
+        extendedFingers <= 1;
       if (
-        isClosedFist &&
-        this.rightFistStableMs >= this.config.shootFireStableMs
+        highConfidenceFist ||
+        (isClosedFist && this.rightFistStableMs >= this.config.shootFireStableMs)
       ) {
         shoot = true;
         this.rightShootState = 'fired';
@@ -742,20 +991,6 @@ export class GestureInterpreter {
     } else if (this.rightShootState === 'fired') {
       if (isOpenPalm && this.rightOpenStableMs >= this.config.shootArmStableMs) {
         this.rightShootState = 'armed';
-        // Resume smoothing cleanly from existing position (no abrupt crosshair jump)
-        if (this.rightSmoothed === null) {
-          this.rightSmoothed = { ...displayPalm };
-        } else {
-          this.rightSmoothed = emaSmooth(
-            this.rightSmoothed,
-            displayPalm,
-            dtMs,
-            this.config.rightSmoothingMaxTauMs,
-          );
-        }
-        const mapped = this.mapRightPalmToArena(this.rightSmoothed);
-        this.lastValidAimX = mapped.x;
-        this.lastValidAimY = mapped.y;
       }
     }
 

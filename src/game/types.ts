@@ -1,3 +1,9 @@
+import type {
+  CpuBehaviorState,
+  CpuDifficulty,
+  CpuStrategy,
+} from './ai/types';
+
 export type FighterId = 'player' | 'enemy';
 
 export type InputSourceMode = 'keyboard-mouse' | 'gesture';
@@ -103,6 +109,12 @@ export interface FighterSnapshot {
   shotsBlocked: number;
 }
 
+export interface CpuStatusSnapshot {
+  difficulty: CpuDifficulty;
+  behaviorState: CpuBehaviorState;
+  strategy: CpuStrategy;
+}
+
 export interface MatchSnapshot {
   phase: MatchPhase;
   endReason: MatchEndReason;
@@ -110,5 +122,5 @@ export interface MatchSnapshot {
   player: FighterSnapshot;
   enemy: FighterSnapshot;
   activeInputSource: InputSourceMode;
-  debugShotsTriggered: number;
+  cpu: CpuStatusSnapshot;
 }

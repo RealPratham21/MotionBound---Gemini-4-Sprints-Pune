@@ -1,13 +1,18 @@
 import Phaser from 'phaser';
+import { CpuController } from '../ai/CpuController';
+import type {
+  CpuDifficulty,
+  CpuPerception,
+  CpuStrategyProfile,
+} from '../ai/types';
 import { DEFAULT_GAME_CONFIG } from '../config';
 import { GestureInput } from '../input/GestureInput';
-import type { InputAdapter } from '../input/InputAdapter';
 import { KeyboardMouseInput } from '../input/KeyboardMouseInput';
-import { PassiveEnemyInput } from '../input/PassiveEnemyInput';
 import { SwitchableInput } from '../input/SwitchableInput';
 import {
   applyProjectileHit,
   createMatchState,
+  createNeutralInput,
   resetMatchState,
   startMatch,
   stepMatchTimers,
@@ -44,12 +49,13 @@ export interface ArenaSceneCallbacks {
   onSnapshot: (snapshot: MatchSnapshot) => void;
   gestureInput?: GestureInput;
   initialInputMode?: InputSourceMode;
+  initialCpuDifficulty?: CpuDifficulty;
 }
 
 /**
- * Fixed 2D side-view combat sandbox scene.
- * Uses placeholder geometry and Arcade Physics while keeping game rules and
- * input adapters decoupled for keyboard/mouse fallback and MediaPipe gestures.
+ * Fixed 2D side-view combat arena scene.
+ * Uses Arcade Physics with decoupled combat rules, switchable player input
+ * (keyboard/mouse or MediaPipe gestures), and a deterministic local CPU rival.
  */
 export class ArenaScene extends Phaser.Scene {
   private readonly configData: GameConfig;
@@ -57,7 +63,7 @@ export class ArenaScene extends Phaser.Scene {
 
   private matchState: MatchState;
   private playerInput!: SwitchableInput;
-  private enemyInput!: InputAdapter;
+  private cpuController: CpuController;
   private activeInputMode: InputSourceMode;
   private playerEntity!: FighterEntity;
   private enemyEntity!: FighterEntity;
@@ -69,9 +75,8 @@ export class ArenaScene extends Phaser.Scene {
     lifeMs: number;
   }> = [];
 
-  private debugShotsTriggered = 0;
   private lastSnapshotKey = '';
-  private handleDebugKeyDown?: (event: KeyboardEvent) => void;
+  private handleHotkeyDown?: (event: KeyboardEvent) => void;
 
   constructor(
     callbacks: ArenaSceneCallbacks,
@@ -82,6 +87,9 @@ export class ArenaScene extends Phaser.Scene {
     this.configData = config;
     this.matchState = createMatchState(config, 'ready');
     this.activeInputMode = callbacks.initialInputMode ?? 'keyboard-mouse';
+    this.cpuController = new CpuController({
+      difficulty: callbacks.initialCpuDifficulty ?? 'normal',
+    });
   }
 
   create(): void {
@@ -176,20 +184,17 @@ export class ArenaScene extends Phaser.Scene {
       gestureInput,
       this.activeInputMode,
     );
-    this.enemyInput = new PassiveEnemyInput();
+    this.cpuController.reset();
 
-    // Phase 1 debug hotkey: [E] fires a single test shot from the passive enemy
-    // toward the player so shield blocking, damage, and defeat can be tested cleanly.
-    this.handleDebugKeyDown = (event: KeyboardEvent) => {
-      if (event.code === 'KeyE' && !event.repeat) {
-        this.fireDebugEnemyShot();
-      } else if (event.code === 'KeyR' && !event.repeat) {
+    // Quick restart hotkey
+    this.handleHotkeyDown = (event: KeyboardEvent) => {
+      if (event.code === 'KeyR' && !event.repeat) {
         if (this.matchState.phase !== 'ready') {
           this.restartMatch();
         }
       }
     };
-    window.addEventListener('keydown', this.handleDebugKeyDown);
+    window.addEventListener('keydown', this.handleHotkeyDown);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.cleanup();
@@ -206,11 +211,17 @@ export class ArenaScene extends Phaser.Scene {
     const dtMs = Math.min(rawDeltaMs, 50);
 
     const playerIn = this.playerInput.sample(dtMs);
-    const enemyIn = this.enemyInput.sample(dtMs);
+    let enemyIn: PlayerInput = createNeutralInput(
+      this.playerEntity.rect.x,
+      this.playerEntity.rect.y,
+    );
 
     this.updateCrosshair(playerIn.aimX, playerIn.aimY);
 
     if (this.matchState.phase === 'playing') {
+      const perception = this.buildCpuPerception();
+      enemyIn = this.cpuController.update(perception, dtMs);
+
       stepMatchTimers(
         this.matchState,
         dtMs,
@@ -236,7 +247,7 @@ export class ArenaScene extends Phaser.Scene {
   start(): void {
     startMatch(this.matchState);
     this.playerInput.reset();
-    this.enemyInput.reset();
+    this.cpuController.reset();
     this.emitSnapshot(true);
   }
 
@@ -248,14 +259,23 @@ export class ArenaScene extends Phaser.Scene {
     this.emitSnapshot(true);
   }
 
+  setCpuDifficulty(difficulty: CpuDifficulty): void {
+    this.cpuController.setDifficulty(difficulty);
+    this.emitSnapshot(true);
+  }
+
+  setCpuStrategyProfile(profile: Partial<CpuStrategyProfile>): void {
+    this.cpuController.setStrategyProfile(profile);
+    this.emitSnapshot(true);
+  }
+
   restartMatch(): void {
     this.clearProjectiles();
     this.clearFeedbackTexts();
-    this.debugShotsTriggered = 0;
 
     this.matchState = resetMatchState(this.configData, true);
     this.playerInput.reset();
-    this.enemyInput.reset();
+    this.cpuController.reset();
 
     this.resetFighterEntity(
       this.playerEntity,
@@ -271,30 +291,54 @@ export class ArenaScene extends Phaser.Scene {
     this.emitSnapshot(true);
   }
 
-  /**
-   * Explicit Phase 1 test helper: fires one projectile from the passive enemy
-   * toward the player's current position so blocking, damage, and defeat can be verified.
-   */
-  fireDebugEnemyShot(): void {
-    if (this.matchState.phase !== 'playing') {
-      return;
+  private buildCpuPerception(): CpuPerception {
+    const enemyState = this.matchState.enemy;
+    const playerState = this.matchState.player;
+    const enemyBody = this.enemyEntity.body;
+    const playerBody = this.playerEntity.body;
+
+    const incomingProjectiles = [];
+    for (const proj of this.projectiles) {
+      if (proj.owner === 'player' && proj.sprite.active) {
+        incomingProjectiles.push({
+          x: proj.sprite.x,
+          y: proj.sprite.y,
+          vx: proj.body.velocity.x,
+          vy: proj.body.velocity.y,
+        });
+      }
     }
-    this.debugShotsTriggered += 1;
-    this.spawnProjectile(
-      'enemy',
-      this.enemyEntity.rect.x,
-      this.enemyEntity.rect.y - 6,
-      this.playerEntity.rect.x,
-      this.playerEntity.rect.y,
-      0xff7b54,
-    );
-    this.spawnFloatingText(
-      this.enemyEntity.rect.x,
-      this.enemyEntity.rect.y - 54,
-      'TEST SHOT',
-      '#ffb085',
-    );
-    this.emitSnapshot(true);
+
+    return {
+      self: {
+        x: this.enemyEntity.rect.x,
+        y: this.enemyEntity.rect.y,
+        vx: enemyBody.velocity.x,
+        vy: enemyBody.velocity.y,
+        grounded: enemyBody.blocked.down || enemyBody.touching.down,
+        hp: enemyState.hp,
+        maxHp: enemyState.maxHp,
+        ammo: enemyState.ammo,
+        shieldEnergy: enemyState.shieldEnergy,
+        shieldLocked: enemyState.shieldDepletedLock,
+        shieldActive: enemyState.shieldActive,
+        shotCooldownRemainingMs: enemyState.shotCooldownRemainingMs,
+      },
+      player: {
+        x: this.playerEntity.rect.x,
+        y: this.playerEntity.rect.y,
+        vx: playerBody.velocity.x,
+        vy: playerBody.velocity.y,
+        hp: playerState.hp,
+        maxHp: playerState.maxHp,
+        shieldActive: playerState.shieldActive,
+      },
+      incomingProjectiles,
+      arenaWidth: this.configData.arena.width,
+      arenaHeight: this.configData.arena.height,
+      wallThickness: this.configData.arena.wallThickness,
+      platforms: this.configData.arena.platforms,
+    };
   }
 
   private drawBackground(
@@ -675,16 +719,19 @@ export class ArenaScene extends Phaser.Scene {
   }
 
   private emitSnapshot(force: boolean): void {
-    const snapshot = toMatchSnapshot(
-      this.matchState,
-      this.debugShotsTriggered,
-      this.activeInputMode,
-    );
+    const snapshot = toMatchSnapshot(this.matchState, this.activeInputMode, {
+      difficulty: this.cpuController.getDifficulty(),
+      behaviorState: this.cpuController.getBehaviorState(),
+      strategy: this.cpuController.getStrategyProfile().strategy,
+    });
     const key = [
       snapshot.phase,
       snapshot.endReason ?? '',
       snapshot.timeRemainingSeconds,
       snapshot.activeInputSource,
+      snapshot.cpu.difficulty,
+      snapshot.cpu.behaviorState,
+      snapshot.cpu.strategy,
       snapshot.player.hp,
       snapshot.player.ammo,
       snapshot.player.shieldEnergy,
@@ -694,8 +741,11 @@ export class ArenaScene extends Phaser.Scene {
       snapshot.player.shotsHit,
       snapshot.player.shotsBlocked,
       snapshot.enemy.hp,
+      snapshot.enemy.ammo,
+      snapshot.enemy.shieldEnergy,
+      snapshot.enemy.shieldActive ? 1 : 0,
+      snapshot.enemy.shieldLocked ? 1 : 0,
       snapshot.enemy.shotsHit,
-      snapshot.debugShotsTriggered,
     ].join('|');
 
     if (force || key !== this.lastSnapshotKey) {
@@ -706,10 +756,9 @@ export class ArenaScene extends Phaser.Scene {
 
   private cleanup(): void {
     this.playerInput?.dispose();
-    this.enemyInput?.dispose();
-    if (this.handleDebugKeyDown) {
-      window.removeEventListener('keydown', this.handleDebugKeyDown);
-      this.handleDebugKeyDown = undefined;
+    if (this.handleHotkeyDown) {
+      window.removeEventListener('keydown', this.handleHotkeyDown);
+      this.handleHotkeyDown = undefined;
     }
     this.clearProjectiles();
     this.clearFeedbackTexts();

@@ -6,6 +6,8 @@ export type MediaPipeHandedness = 'Left' | 'Right';
 
 export type RightHandShootState = 'unarmed' | 'armed' | 'fired';
 
+export type ShootTriggerMode = 'pinch' | 'fist';
+
 export interface NormalizedPoint {
   x: number;
   y: number;
@@ -37,11 +39,13 @@ export interface GestureCalibration {
   rightAimHalfSpanX: number;
   rightAimHalfSpanY: number;
   aimSensitivity: number; // 0.5 (calmer) to 1.5 (faster), default 1.0
+  shootTriggerMode: ShootTriggerMode;
 }
 
 export interface GestureInterpreterConfig {
   arenaWidth: number;
   arenaHeight: number;
+  frameAspectRatio: number;
   minHandednessConfidence: number;
   minGestureConfidence: number;
   leftSmoothingTauMs: number;
@@ -56,6 +60,11 @@ export interface GestureInterpreterConfig {
   shieldReleaseDebounceMs: number;
   shootArmStableMs: number;
   shootFireStableMs: number;
+  pinchCloseRatio: number; // thumb-index distance / palmScale to trigger shoot
+  pinchInstantCloseRatio: number; // unmistakable touching tips -> instant fire when armed
+  pinchOpenRatio: number; // thumb-index distance / palmScale to rearm
+  pinchFireStableMs: number;
+  pinchArmStableMs: number;
   calibrationDurationMs: number;
   calibrationMinSamples: number;
   maxStepDtMs: number;
