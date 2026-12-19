@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Phase 4 (Option B — Contextual Sledging & Spoken Gemini Voice Banter) implemented on branch `phase-4-banter` (on top of merged Phases 1–3). Adaptive CPU strategy (Feature A), Cloud Run deployment (Phase 5), and visual polish (Phase 6) come next.
+**Status:** Phase 6A (16-bit Retro Overworld Visuals & 8-bit Chiptune SFX) implemented on branch `phase-6-retro-visuals` (on top of merged Phases 1–4B). Cloud Run deployment (Phase 5, pending credits) and Adaptive CPU strategy (Feature A) come next.
 
 ## 1. Instructions for the coding agent
 
@@ -239,6 +239,19 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - No backend server, Gemini API integration, banter, subtitles, or TTS (Phase 4).
   - No Cloud Run deployment (Phase 5).
   - Placeholder rectangle/circle visuals only; no audio, sprites, or animations (Phase 6).
+
+### Phase 6A — 16-Bit Retro Overworld Visuals & Chiptune SFX (branch `phase-6-retro-visuals`)
+
+- **Implemented:**
+  - Procedural 8-bit/16-bit pixel-art texture generator (`src/game/visuals/RetroPixelArt.ts`) with `pixelArt: true` and `NEAREST` filtering (zero external image dependencies, 100% original characters and tiles):
+    - Original animated 6-frame pixel fighters: **BOLT** (cyan/blue hero) and **VEX** (crimson/gold horned rival) with idle, 2-frame run stride, jump pose, shoot recoil, hit flash, grounded shadow, and facing flip.
+    - Bright classic retro overworld arena: stepped periwinkle sky, drifting pixel clouds, rolling green pixel hills, scalloped lime-green grassy raised platforms over decorative earthy-brown striated support pillars (zero collision change), beveled terracotta masonry ground and side walls, spinning 2-frame pixel plasma/fireball projectiles with spark trails, impact bursts, landing dust puffs, and camera micro-shake on hits/shield breaks/KOs.
+  - Zero-dependency Web Audio 8-bit chiptune SFX synthesizer (`src/game/audio/RetroSfx.ts`) with square/triangle/noise effects for start fanfare, jump, player/enemy fire, hit, shield block, shield break, empty ammo, cover impact, victory, defeat, and draw — balanced below VEX's Gemini spoken voice, with an independent `SFX: On / Off` toggle in `BanterBar`.
+  - Retro arcade HUD & UI overhaul (`index.html`, `src/App.tsx`, `src/components/BanterBar.tsx`, `src/index.css`) featuring `Press Start 2P` arcade headers (`WORLD 1-1`, `BOLT · P1`, `VEX · CPU`), segmented retro HP bars, orb ammo readouts, chunky arcade buttons, and an SNES-style dialogue frame for VEX.
+  - Automated unit tests (`src/game/audio/RetroSfx.test.ts`).
+- **Observed limitations:**
+  - `Press Start 2P` loads from Google Fonts with automatic `ui-monospace` fallback when offline.
+  - Web Audio SFX unlock on first user interaction (`Start Match` / `Restart Match`) per browser autoplay policy.
 
 ### Phase 4 — Contextual Sledging & Spoken Gemini Voice Banter (branch `phase-4-banter`)
 
