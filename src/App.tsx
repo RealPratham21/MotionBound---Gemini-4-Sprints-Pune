@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { BanterBar } from './components/BanterBar';
 import { WebcamPanel } from './components/WebcamPanel';
 import type { CpuDifficulty } from './game/ai/types';
+import { RetroSfx } from './game/audio/RetroSfx';
 import { BanterController } from './game/banter/BanterController';
 import type { BanterDisplayState } from './game/banter/types';
 import { DEFAULT_GAME_CONFIG } from './game/config';
@@ -65,8 +66,10 @@ export function App() {
   const gestureInputRef = useRef<GestureInput | null>(null);
   const trackerRef = useRef<WebcamGestureTracker | null>(null);
   const banterRef = useRef<BanterController | null>(null);
+  const sfxRef = useRef<RetroSfx | null>(null);
 
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(INITIAL_SNAPSHOT);
+  const [sfxMuted, setSfxMuted] = useState(false);
   const [banterState, setBanterState] = useState<BanterDisplayState>(() => {
     const temp = new BanterController({ onStateChange: () => undefined });
     return temp.getState();
@@ -105,6 +108,9 @@ export function App() {
     setBanterState(banter.getState());
     void banter.checkHealth();
 
+    const sfx = new RetroSfx();
+    sfxRef.current = sfx;
+
     const scene = new ArenaScene({
       onSnapshot: (next) => {
         setSnapshot(next);
@@ -112,6 +118,7 @@ export function App() {
       },
       onCombatEvent: (event) => banter.handleCombatEvent(event),
       gestureInput,
+      sfx,
       initialInputMode: 'keyboard-mouse',
       initialCpuDifficulty: 'normal',
     });
@@ -122,7 +129,9 @@ export function App() {
       parent: container,
       width: DEFAULT_GAME_CONFIG.arena.width,
       height: DEFAULT_GAME_CONFIG.arena.height,
-      backgroundColor: '#111626',
+      backgroundColor: '#6f8cff',
+      pixelArt: true,
+      roundPixels: true,
       physics: {
         default: 'arcade',
         arcade: {
@@ -139,6 +148,8 @@ export function App() {
     return () => {
       banter.dispose();
       banterRef.current = null;
+      sfx.dispose();
+      sfxRef.current = null;
       tracker.dispose();
       trackerRef.current = null;
       gestureInputRef.current = null;
@@ -163,6 +174,12 @@ export function App() {
 
   const handleToggleBanterMute = () => {
     banterRef.current?.toggleMute();
+  };
+
+  const handleToggleSfxMute = () => {
+    const sfx = sfxRef.current;
+    if (!sfx) return;
+    setSfxMuted(sfx.toggleMute());
   };
 
   const handleEnableWebcam = async () => {
@@ -224,28 +241,28 @@ export function App() {
       <header className="hud-bar">
         <div className="fighter-hud">
           <div className="hud-label-row">
-            <span className="fighter-name player">PLAYER</span>
+            <span className="fighter-name player">BOLT · P1</span>
             <span className="hud-number">
-              {snapshot.player.hp} / {snapshot.player.maxHp} HP
+              {snapshot.player.hp}/{snapshot.player.maxHp} HP
             </span>
           </div>
-          <div className="bar-track">
+          <div className="bar-track segmented">
             <div
               className="bar-fill player-hp"
               style={{ width: `${playerHpPct}%` }}
             />
           </div>
           <div className="sub-stats">
-            <span>
-              Ammo: <strong>{snapshot.player.ammo}</strong>/
-              {snapshot.player.maxAmmo}
+            <span className="ammo-readout">
+              <span className="ammo-orb player" aria-hidden="true" />
+              x<strong>{snapshot.player.ammo}</strong>/{snapshot.player.maxAmmo}
             </span>
             <span className={snapshot.player.shieldLocked ? 'warn' : ''}>
               Shield: <strong>{snapshot.player.shieldEnergy}%</strong>
               {snapshot.player.shieldActive
                 ? ' (ACTIVE)'
                 : snapshot.player.shieldLocked
-                  ? ' (RECHARGING)'
+                  ? ' (BROKEN)'
                   : ''}
             </span>
           </div>
@@ -258,29 +275,30 @@ export function App() {
         </div>
 
         <div className="center-hud">
+          <span className="world-tag">WORLD 1-1</span>
           <div className="timer">
             {formatClock(snapshot.timeRemainingSeconds)}
           </div>
           <div className="phase-pill">
             {snapshot.activeInputSource === 'gesture'
-              ? 'GESTURE INPUT'
-              : 'KEYBOARD FALLBACK'}
+              ? 'GESTURE MODE'
+              : 'KEYBOARD MODE'}
           </div>
         </div>
 
         <div className="fighter-hud right">
           <div className="hud-label-row">
             <span className="hud-number">
-              {snapshot.enemy.hp} / {snapshot.enemy.maxHp} HP
+              {snapshot.enemy.hp}/{snapshot.enemy.maxHp} HP
             </span>
             <span className="fighter-name-group">
               <span className="cpu-tactic-pill">
                 {snapshot.cpu.behaviorState.toUpperCase()}
               </span>
-              <span className="fighter-name enemy">RIVAL CPU</span>
+              <span className="fighter-name enemy">VEX · CPU</span>
             </span>
           </div>
-          <div className="bar-track">
+          <div className="bar-track segmented">
             <div
               className="bar-fill enemy-hp"
               style={{ width: `${enemyHpPct}%` }}
@@ -292,12 +310,12 @@ export function App() {
               {snapshot.enemy.shieldActive
                 ? ' (ACTIVE)'
                 : snapshot.enemy.shieldLocked
-                  ? ' (RECHARGING)'
+                  ? ' (BROKEN)'
                   : ''}
             </span>
-            <span>
-              Ammo: <strong>{snapshot.enemy.ammo}</strong>/
-              {snapshot.enemy.maxAmmo}
+            <span className="ammo-readout">
+              <span className="ammo-orb enemy" aria-hidden="true" />
+              x<strong>{snapshot.enemy.ammo}</strong>/{snapshot.enemy.maxAmmo}
             </span>
           </div>
           <div className="bar-track slim">
@@ -319,14 +337,15 @@ export function App() {
           {snapshot.phase === 'ready' && (
             <div className="overlay">
               <div className="overlay-card">
-                <h1>Motionbound: Rivals</h1>
+                <span className="overlay-badge">WORLD 1-1 · OVERWORLD ARENA</span>
+                <h1>MOTIONBOUND: RIVALS</h1>
                 <p className="subtitle">
-                  Phase 4 — Gemini Contextual Sledging &amp; Voice
+                  16-Bit Gesture Duel vs Gemini-Voiced Rival VEX
                 </p>
                 <p className="note">
-                  Battle VEX using two-hand webcam gestures or keyboard &amp;
-                  mouse while Gemini roasts your live combat receipts with
-                  spoken trash-talk and subtitles.
+                  Control BOLT with two-hand webcam gestures or keyboard &amp;
+                  mouse while VEX reacts to your every whiff, block, and streak
+                  with live spoken trash-talk.
                 </p>
                 <div className="difficulty-picker">
                   <span className="difficulty-label">CPU Difficulty</span>
@@ -424,7 +443,9 @@ export function App() {
 
       <BanterBar
         banter={banterState}
+        sfxMuted={sfxMuted}
         onToggleMute={handleToggleBanterMute}
+        onToggleSfxMute={handleToggleSfxMute}
       />
 
       <footer className="controls-bar">
