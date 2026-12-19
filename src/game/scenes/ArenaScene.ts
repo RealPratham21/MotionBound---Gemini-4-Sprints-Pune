@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
 import { DEFAULT_GAME_CONFIG } from '../config';
+import { GestureInput } from '../input/GestureInput';
 import type { InputAdapter } from '../input/InputAdapter';
 import { KeyboardMouseInput } from '../input/KeyboardMouseInput';
 import { PassiveEnemyInput } from '../input/PassiveEnemyInput';
+import { SwitchableInput } from '../input/SwitchableInput';
 import {
   applyProjectileHit,
   createMatchState,
@@ -15,6 +17,7 @@ import {
 import type {
   FighterId,
   GameConfig,
+  InputSourceMode,
   MatchSnapshot,
   MatchState,
   PlayerInput,
@@ -39,20 +42,23 @@ interface ProjectileEntity {
 
 export interface ArenaSceneCallbacks {
   onSnapshot: (snapshot: MatchSnapshot) => void;
+  gestureInput?: GestureInput;
+  initialInputMode?: InputSourceMode;
 }
 
 /**
- * Fixed 2D side-view combat sandbox scene (Phase 1).
+ * Fixed 2D side-view combat sandbox scene.
  * Uses placeholder geometry and Arcade Physics while keeping game rules and
- * input adapters decoupled for Phase 2 (MediaPipe) and Phase 3 (CPU AI).
+ * input adapters decoupled for keyboard/mouse fallback and MediaPipe gestures.
  */
 export class ArenaScene extends Phaser.Scene {
   private readonly configData: GameConfig;
   private readonly callbacks: ArenaSceneCallbacks;
 
   private matchState: MatchState;
-  private playerInput!: InputAdapter;
+  private playerInput!: SwitchableInput;
   private enemyInput!: InputAdapter;
+  private activeInputMode: InputSourceMode;
   private playerEntity!: FighterEntity;
   private enemyEntity!: FighterEntity;
   private platforms!: Phaser.Physics.Arcade.StaticGroup;
@@ -75,6 +81,7 @@ export class ArenaScene extends Phaser.Scene {
     this.callbacks = callbacks;
     this.configData = config;
     this.matchState = createMatchState(config, 'ready');
+    this.activeInputMode = callbacks.initialInputMode ?? 'keyboard-mouse';
   }
 
   create(): void {
@@ -152,11 +159,22 @@ export class ArenaScene extends Phaser.Scene {
     this.crosshair = this.createCrosshair();
 
     // Input adapters
-    this.playerInput = new KeyboardMouseInput(
+    const keyboardInput = new KeyboardMouseInput(
       this.game.canvas,
       (clientX, clientY) => this.mapClientToArena(clientX, clientY),
       this.configData.fighter.enemySpawn.x,
       this.configData.fighter.enemySpawn.y - 20,
+    );
+    const gestureInput =
+      this.callbacks.gestureInput ??
+      new GestureInput({
+        initialAimX: this.configData.fighter.enemySpawn.x,
+        initialAimY: this.configData.fighter.enemySpawn.y - 20,
+      });
+    this.playerInput = new SwitchableInput(
+      keyboardInput,
+      gestureInput,
+      this.activeInputMode,
     );
     this.enemyInput = new PassiveEnemyInput();
 
@@ -219,6 +237,14 @@ export class ArenaScene extends Phaser.Scene {
     startMatch(this.matchState);
     this.playerInput.reset();
     this.enemyInput.reset();
+    this.emitSnapshot(true);
+  }
+
+  setInputMode(mode: InputSourceMode): void {
+    this.activeInputMode = mode;
+    if (this.playerInput) {
+      this.playerInput.setMode(mode);
+    }
     this.emitSnapshot(true);
   }
 
@@ -652,11 +678,13 @@ export class ArenaScene extends Phaser.Scene {
     const snapshot = toMatchSnapshot(
       this.matchState,
       this.debugShotsTriggered,
+      this.activeInputMode,
     );
     const key = [
       snapshot.phase,
       snapshot.endReason ?? '',
       snapshot.timeRemainingSeconds,
+      snapshot.activeInputSource,
       snapshot.player.hp,
       snapshot.player.ammo,
       snapshot.player.shieldEnergy,

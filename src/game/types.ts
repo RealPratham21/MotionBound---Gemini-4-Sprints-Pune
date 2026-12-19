@@ -1,5 +1,7 @@
 export type FighterId = 'player' | 'enemy';
 
+export type InputSourceMode = 'keyboard-mouse' | 'gesture';
+
 export type MatchPhase = 'ready' | 'playing' | 'victory' | 'defeat' | 'draw';
 
 export type MatchEndReason =
@@ -107,6 +109,6 @@ export interface MatchSnapshot {
   timeRemainingSeconds: number;
   player: FighterSnapshot;
   enemy: FighterSnapshot;
-  activeInputSource: 'keyboard-mouse';
+  activeInputSource: InputSourceMode;
   debugShotsTriggered: number;
 }

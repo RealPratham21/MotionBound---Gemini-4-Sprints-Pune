@@ -7,6 +7,9 @@ dist-ssr/
 *.local
 *.tsbuildinfo
 
+# Synced MediaPipe runtime binaries (copied from node_modules on predev/prebuild)
+public/mediapipe/wasm/
+
 # Logs
 *.log
 npm-debug.log*
