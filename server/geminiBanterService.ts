@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import {
   BANTER_JSON_SCHEMA,
-  BANTER_SYSTEM_INSTRUCTION,
+  buildBanterSystemInstruction,
   buildBanterUserPrompt,
 } from './prompts.js';
 import type { BanterApiResponse, BanterTelemetryRequest } from './types.js';
@@ -139,7 +139,7 @@ export class GeminiBanterService {
       const textInteraction = await withTimeout(
         this.client.interactions.create({
           model: this.banterModel,
-          system_instruction: BANTER_SYSTEM_INSTRUCTION,
+          system_instruction: buildBanterSystemInstruction(telemetry),
           input: buildBanterUserPrompt(telemetry),
           store: false,
           generation_config: {
@@ -197,12 +197,13 @@ export class GeminiBanterService {
     }
 
     try {
+      const selectedVoice = telemetry.roster?.rivalVoice || this.ttsVoice;
       const ttsParams: Record<string, unknown> = {
         model: this.ttsModel,
         api_version: 'v1beta',
         response_format: { type: 'audio' },
         generation_config: {
-          speech_config: [{ voice: this.ttsVoice }],
+          speech_config: [{ voice: selectedVoice }],
         },
         input: [
           {

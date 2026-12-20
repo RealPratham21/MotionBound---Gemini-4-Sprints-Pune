@@ -584,7 +584,9 @@ body,
 
 .overlay-card {
   width: min(510px, 92%);
-  padding: 26px 26px;
+  max-height: 92%;
+  overflow-y: auto;
+  padding: 24px 24px;
   background: linear-gradient(180deg, #213063 0%, #151e40 100%);
   border: 3px solid #0b0f20;
   box-shadow:
@@ -593,6 +595,143 @@ body,
     0 22px 60px rgba(0, 0, 0, 0.55);
   border-radius: 8px;
   text-align: center;
+}
+
+.overlay-card.forge-card {
+  width: min(640px, 94%);
+  padding: 20px 22px;
+}
+
+.forge-section {
+  margin: 0 0 14px;
+  padding: 12px 13px;
+  background: rgba(11, 16, 36, 0.72);
+  border: 2px solid #0b0f20;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  text-align: left;
+}
+
+.forge-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+  flex-wrap: wrap;
+}
+
+.forge-title {
+  font-family: var(--font-arcade);
+  font-size: 0.62rem;
+  color: #ffe382;
+  letter-spacing: 0.04em;
+}
+
+.forge-opt {
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #9bb0d9;
+  letter-spacing: 0;
+}
+
+.forge-hint {
+  font-size: 0.72rem;
+  color: #8ea5d4;
+}
+
+.forge-reset-btn {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #ffd83d;
+  background: transparent;
+  border: 1px solid rgba(255, 216, 61, 0.4);
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.forge-reset-btn:hover:not(:disabled) {
+  background: rgba(255, 216, 61, 0.12);
+}
+
+.forge-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.forge-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  background: #101733;
+  border: 1px solid #2b3c6b;
+  border-radius: 5px;
+}
+
+.forge-col.player {
+  border-left: 3px solid #6be6ff;
+}
+
+.forge-col.enemy {
+  border-left: 3px solid #ff7a59;
+}
+
+.forge-col-label {
+  font-family: var(--font-arcade);
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+}
+
+.forge-col-label.player {
+  color: #6be6ff;
+}
+
+.forge-col-label.enemy {
+  color: #ff7a59;
+}
+
+.forge-input {
+  width: 100%;
+  font: inherit;
+  font-size: 0.8rem;
+  color: #f4f7ff;
+  background: #0a0f22;
+  border: 1px solid #304478;
+  border-radius: 4px;
+  padding: 6px 8px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.forge-input::placeholder {
+  color: #6f84b3;
+}
+
+.forge-input:focus {
+  border-color: #ffe382;
+  box-shadow: 0 0 0 2px rgba(255, 227, 130, 0.18);
+}
+
+.forge-input:disabled {
+  opacity: 0.6;
+}
+
+.forge-status {
+  margin: 8px 0 0;
+  font-size: 0.74rem;
+  color: #7cf0ff;
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .forge-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .overlay-badge {

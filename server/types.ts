@@ -1,3 +1,5 @@
+import type { GeminiTtsVoice } from './forgeTypes.js';
+
 export const BANTER_EVENT_TYPES = [
   'match_start',
   'player_miss_streak',
@@ -52,6 +54,16 @@ export interface EnemyBanterStats {
   shotsBlockedByPlayer: number;
 }
 
+export interface BanterRosterContext {
+  playerName: string;
+  playerTitle?: string;
+  playerDescription?: string;
+  rivalName: string;
+  rivalTitle?: string;
+  rivalPersona?: string;
+  rivalVoice?: GeminiTtsVoice;
+}
+
 export interface BanterTelemetryRequest {
   matchId: string;
   event: BanterEventType;
@@ -65,6 +77,7 @@ export interface BanterTelemetryRequest {
   enemy: EnemyBanterStats;
   recentLines: string[];
   includeAudio: boolean;
+  roster?: BanterRosterContext;
 }
 
 export type BanterSource = 'gemini-live' | 'local-fallback';
