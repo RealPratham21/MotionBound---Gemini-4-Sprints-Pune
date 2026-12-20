@@ -37,7 +37,7 @@ export class GestureInput implements InputAdapter {
     this.targetAimX = this.aimX;
     this.targetAimY = this.aimY;
     this.staleTimeoutMs = options.staleTimeoutMs ?? 450;
-    this.aimLerpTauMs = options.aimLerpTauMs ?? 48;
+    this.aimLerpTauMs = options.aimLerpTauMs ?? 24;
     this.now = options.now ?? (() => performance.now());
   }
 

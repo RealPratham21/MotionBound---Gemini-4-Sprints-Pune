@@ -212,7 +212,7 @@ export function WebcamPanel({
         <input
           type="range"
           min={0.5}
-          max={1.5}
+          max={2.0}
           step={0.05}
           value={status.calibration.aimSensitivity}
           onChange={(e) => onChangeAimSensitivity(Number(e.target.value))}

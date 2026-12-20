@@ -32,15 +32,50 @@ export const DEFAULT_GESTURE_CALIBRATION: GestureCalibration = {
   // getUserMedia video frames, physical left/right labels are inverted by default.
   invertHandedness: true,
   leftNeutral: { x: 0.28, y: 0.58 },
-  rightNeutral: { x: 0.72, y: 0.52 },
-  leftMoveRangeX: 0.13,
-  leftDeadZoneX: 0.032,
-  // Wider aim span keeps small hand tremors from whipping the crosshair around.
-  rightAimHalfSpanX: 0.24,
-  rightAimHalfSpanY: 0.2,
+  rightNeutral: { x: 0.72, y: 0.54 },
+  leftMoveRangeX: 0.105,
+  leftDeadZoneX: 0.026,
+  // Comfortable compact aim span so you reach every corner (especially ground level)
+  // without dropping your hand near the edge of the webcam frame.
+  rightAimHalfSpanX: 0.19,
+  rightAimHalfSpanY: 0.13,
   aimSensitivity: 1.0,
   shootTriggerMode: 'pinch',
 };
+
+export const ARENA_AIM_MIN_Y_RATIO = 0.1; // ~72px (top sky)
+export const ARENA_AIM_NEUTRAL_Y_RATIO = 0.71; // ~511px (natural fighting horizon between platforms & floor)
+export const ARENA_AIM_MAX_Y_RATIO = 0.965; // ~695px (reaches cleanly below ground fighters)
+
+export interface RightAimBox {
+  minX: number;
+  maxX: number;
+  topY: number;
+  bottomY: number;
+  neutralX: number;
+  neutralY: number;
+}
+
+/**
+ * Computes the camera-safe right-hand aiming rectangle used identically by both
+ * aim mapping and the webcam preview overlay. Keeps bottomY inside the visible
+ * camera frame (<= 0.86) so aiming down at ground fighters never clips out of view.
+ */
+export function computeRightAimBox(calibration: GestureCalibration): RightAimBox {
+  const sensitivity = clamp(calibration.aimSensitivity, 0.5, 2.0);
+  const halfSpanX = calibration.rightAimHalfSpanX / sensitivity;
+  const halfSpanY = calibration.rightAimHalfSpanY / sensitivity;
+
+  const minX = clamp(calibration.rightNeutral.x - halfSpanX, 0.04, 0.88);
+  const maxX = clamp(calibration.rightNeutral.x + halfSpanX, minX + 0.08, 0.96);
+  const neutralX = clamp(calibration.rightNeutral.x, minX + 0.03, maxX - 0.03);
+
+  const topY = clamp(calibration.rightNeutral.y - halfSpanY, 0.06, 0.76);
+  const bottomY = clamp(calibration.rightNeutral.y + halfSpanY, topY + 0.08, 0.86);
+  const neutralY = clamp(calibration.rightNeutral.y, topY + 0.03, bottomY - 0.03);
+
+  return { minX, maxX, topY, bottomY, neutralX, neutralY };
+}
 
 export const DEFAULT_GESTURE_INTERPRETER_CONFIG: GestureInterpreterConfig = {
   arenaWidth: DEFAULT_GAME_CONFIG.arena.width,
@@ -48,17 +83,17 @@ export const DEFAULT_GESTURE_INTERPRETER_CONFIG: GestureInterpreterConfig = {
   frameAspectRatio: 16 / 9,
   minHandednessConfidence: 0.55,
   minGestureConfidence: 0.45,
-  leftSmoothingTauMs: 55,
-  // Adaptive right-hand smoothing: heavy filter for steady aim, lighter for fast sweeps.
-  rightSmoothingMinTauMs: 65,
-  rightSmoothingMaxTauMs: 185,
-  rightJitterDeadband: 0.004,
-  rightFastSpeedThreshold: 0.45,
-  jumpVelocityThreshold: 0.85,
-  jumpMinDeltaY: 0.018,
-  jumpCooldownMs: 420,
-  shieldEngageDebounceMs: 50,
-  shieldReleaseDebounceMs: 75,
+  leftSmoothingTauMs: 35,
+  // Snappy adaptive right-hand smoothing: responsive sweeps with steady micro-aim.
+  rightSmoothingMinTauMs: 28,
+  rightSmoothingMaxTauMs: 80,
+  rightJitterDeadband: 0.0035,
+  rightFastSpeedThreshold: 0.35,
+  jumpVelocityThreshold: 0.72,
+  jumpMinDeltaY: 0.016,
+  jumpCooldownMs: 380,
+  shieldEngageDebounceMs: 45,
+  shieldReleaseDebounceMs: 85,
   shootArmStableMs: 45,
   shootFireStableMs: 35,
   pinchCloseRatio: 0.34,
@@ -213,6 +248,7 @@ export class GestureInterpreter {
 
   // Left hand tracking state
   private leftSmoothed: NormalizedPoint | null = null;
+  private leftPrevJumpX: number | null = null;
   private leftPrevJumpY: number | null = null;
   private jumpCooldownRemainingMs = 0;
   private leftShieldActive = false;
@@ -342,7 +378,7 @@ export class GestureInterpreter {
   }
 
   setAimSensitivity(sensitivity: number): void {
-    this.calibration.aimSensitivity = clamp(sensitivity, 0.5, 1.5);
+    this.calibration.aimSensitivity = clamp(sensitivity, 0.5, 2.0);
   }
 
   setShootTriggerMode(mode: ShootTriggerMode): void {
@@ -553,6 +589,7 @@ export class GestureInterpreter {
 
   private clearLeftHandState(): void {
     this.leftSmoothed = null;
+    this.leftPrevJumpX = null;
     this.leftPrevJumpY = null;
     this.leftShieldActive = false;
     this.leftFistSeenPrevFrame = false;
@@ -601,6 +638,7 @@ export class GestureInterpreter {
     const isReacquisition = this.leftSmoothed === null;
     if (isReacquisition) {
       this.leftSmoothed = { ...displayPalm };
+      this.leftPrevJumpX = displayPalm.x;
       this.leftPrevJumpY = displayPalm.y;
     } else {
       this.leftSmoothed = emaSmooth(
@@ -611,10 +649,17 @@ export class GestureInterpreter {
       );
     }
 
-    // Shield: debounced Closed_Fist on left hand
+    // Shield: debounced Closed_Fist on left hand (with landmark curl fallback so holding shield never flickers)
+    const leftExtendedFingers = countExtendedFingers(
+      det.landmarks,
+      this.config.frameAspectRatio,
+    );
     const isClosedFist =
-      det.gesture === 'Closed_Fist' &&
-      det.gestureScore >= this.config.minGestureConfidence;
+      (det.gesture === 'Closed_Fist' &&
+        det.gestureScore >= this.config.minGestureConfidence) ||
+      (det.gesture !== 'Open_Palm' &&
+        leftExtendedFingers !== null &&
+        leftExtendedFingers === 0);
 
     if (isClosedFist) {
       this.leftNonFistSeenPrevFrame = false;
@@ -660,26 +705,30 @@ export class GestureInterpreter {
     }
 
     // Jump: time-based upward velocity on quick upward flick, with cooldown.
-    // Never fires on reacquisition frame, after a large frame gap, or while shielding.
+    // Never fires on reacquisition frame, after a large frame gap, during pure horizontal strafes, or while shielding.
     let jump = false;
     if (
       !isReacquisition &&
       this.leftPrevJumpY !== null &&
+      this.leftPrevJumpX !== null &&
       elapsedMs >= 10 &&
       elapsedMs <= this.config.maxStepDtMs &&
       !this.leftShieldActive &&
       this.jumpCooldownRemainingMs <= 0
     ) {
       const upwardDelta = this.leftPrevJumpY - displayPalm.y;
+      const horizontalDelta = Math.abs(displayPalm.x - this.leftPrevJumpX);
       const upwardVelocity = upwardDelta / (elapsedMs / 1000);
       if (
         upwardDelta >= this.config.jumpMinDeltaY &&
+        upwardDelta >= horizontalDelta * 0.75 &&
         upwardVelocity >= this.config.jumpVelocityThreshold
       ) {
         jump = true;
         this.jumpCooldownRemainingMs = this.config.jumpCooldownMs;
       }
     }
+    this.leftPrevJumpX = displayPalm.x;
     this.leftPrevJumpY = displayPalm.y;
 
     let actionLabel = 'NEUTRAL';
@@ -1018,17 +1067,36 @@ export class GestureInterpreter {
   }
 
   private mapRightPalmToArena(palm: NormalizedPoint): NormalizedPoint {
-    const sensitivity = clamp(this.calibration.aimSensitivity, 0.5, 1.5);
-    const effectiveHalfSpanX = this.calibration.rightAimHalfSpanX / sensitivity;
-    const effectiveHalfSpanY = this.calibration.rightAimHalfSpanY / sensitivity;
+    const box = computeRightAimBox(this.calibration);
 
-    const minX = this.calibration.rightNeutral.x - effectiveHalfSpanX;
-    const minY = this.calibration.rightNeutral.y - effectiveHalfSpanY;
-    const spanX = Math.max(0.02, effectiveHalfSpanX * 2);
-    const spanY = Math.max(0.02, effectiveHalfSpanY * 2);
+    // Piecewise horizontal mapping centered on neutralX -> 0.5 arena width
+    let nx: number;
+    if (palm.x <= box.neutralX) {
+      const spanLeft = Math.max(0.02, box.neutralX - box.minX);
+      nx = clamp((palm.x - box.minX) / spanLeft, 0, 1) * 0.5;
+    } else {
+      const spanRight = Math.max(0.02, box.maxX - box.neutralX);
+      nx = 0.5 + clamp((palm.x - box.neutralX) / spanRight, 0, 1) * 0.5;
+    }
 
-    const nx = clamp((palm.x - minX) / spanX, 0, 1);
-    const ny = clamp((palm.y - minY) / spanY, 0, 1);
+    // Combat-centered vertical mapping:
+    // neutral hand -> natural fighting horizon (~71% down arena, between platforms & floor)
+    // slight drop -> ground floor (~96.5% down arena) without leaving the camera frame
+    // raise -> upper platforms & sky (~10% from top)
+    let ny: number;
+    if (palm.y <= box.neutralY) {
+      const spanUp = Math.max(0.02, box.neutralY - box.topY);
+      const tUp = clamp((palm.y - box.topY) / spanUp, 0, 1);
+      ny =
+        ARENA_AIM_MIN_Y_RATIO +
+        tUp * (ARENA_AIM_NEUTRAL_Y_RATIO - ARENA_AIM_MIN_Y_RATIO);
+    } else {
+      const spanDown = Math.max(0.02, box.bottomY - box.neutralY);
+      const tDown = clamp((palm.y - box.neutralY) / spanDown, 0, 1);
+      ny =
+        ARENA_AIM_NEUTRAL_Y_RATIO +
+        tDown * (ARENA_AIM_MAX_Y_RATIO - ARENA_AIM_NEUTRAL_Y_RATIO);
+    }
 
     return {
       x: nx * this.config.arenaWidth,

@@ -6,6 +6,7 @@ import {
 import type { GestureInput } from '../input/GestureInput';
 import {
   computePalmCenter,
+  computeRightAimBox,
   GestureInterpreter,
 } from './GestureInterpreter';
 import type {
@@ -514,19 +515,28 @@ export class WebcamGestureTracker {
     ctx.arc(lx, ly, 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Right aim mapping box (maps to 1280x720 arena, scaled by aimSensitivity)
-    const rx = calibration.rightNeutral.x * width;
-    const ry = calibration.rightNeutral.y * height;
-    const sens = Math.max(0.5, Math.min(1.5, calibration.aimSensitivity));
-    const aimW = (calibration.rightAimHalfSpanX / sens) * 2 * width;
-    const aimH = (calibration.rightAimHalfSpanY / sens) * 2 * height;
+    // Right aim mapping box (exact camera-safe zone matching mapRightPalmToArena)
+    const box = computeRightAimBox(calibration);
+    const rx = box.neutralX * width;
+    const ry = box.neutralY * height;
+    const boxLeft = box.minX * width;
+    const boxTop = box.topY * height;
+    const aimW = (box.maxX - box.minX) * width;
+    const aimH = (box.bottomY - box.topY) * height;
 
-    ctx.strokeStyle = 'rgba(255, 159, 90, 0.45)';
+    ctx.strokeStyle = 'rgba(255, 159, 90, 0.55)';
     ctx.setLineDash([5, 4]);
-    ctx.strokeRect(rx - aimW / 2, ry - aimH / 2, aimW, aimH);
+    ctx.strokeRect(boxLeft, boxTop, aimW, aimH);
     ctx.setLineDash([]);
 
-    ctx.fillStyle = 'rgba(255, 159, 90, 0.85)';
+    // Subtle combat-horizon crosshair guide inside the aim box
+    ctx.strokeStyle = 'rgba(255, 159, 90, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(boxLeft, ry);
+    ctx.lineTo(boxLeft + aimW, ry);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 159, 90, 0.9)';
     ctx.beginPath();
     ctx.arc(rx, ry, 4, 0, Math.PI * 2);
     ctx.fill();
