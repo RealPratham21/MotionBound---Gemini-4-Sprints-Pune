@@ -3,6 +3,7 @@ import {
   GeminiBanterService,
   type GenAiInteractionsClient,
 } from './geminiBanterService.js';
+import { buildBanterUserPrompt } from './prompts.js';
 import { BanterBudgetGuard } from './rateLimiter.js';
 import type { BanterTelemetryRequest } from './types.js';
 import {
@@ -261,5 +262,45 @@ describe('GeminiBanterService', () => {
     expect(res.source).toBe('gemini-live');
     expect(res.audioStatus).toBe('muted');
     expect(createMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('builds unmistakable rival-POV win/loss prompts on match end', () => {
+    // Player lost (phase: 'defeat') => Rival WON
+    const rivalWonPrompt = buildBanterUserPrompt(
+      makeValidTelemetry({
+        event: 'match_end_enemy_win',
+        phase: 'defeat',
+        endReason: 'ko',
+        roster: {
+          playerName: 'PRATHAMESH',
+          rivalName: 'DALE',
+        },
+        player: { ...makeValidTelemetry().player, hp: 0 },
+        enemy: { ...makeValidTelemetry().enemy, hp: 50 },
+      }),
+    );
+    expect(rivalWonPrompt).toContain('YOU WON');
+    expect(rivalWonPrompt).toContain('YOU (DALE) 50/100 HP [WINNER]');
+    expect(rivalWonPrompt).toContain('PRATHAMESH 0/100 HP [LOSER]');
+    expect(rivalWonPrompt).not.toContain('Match phase: defeat');
+
+    // Player won (phase: 'victory') => Rival LOST
+    const rivalLostPrompt = buildBanterUserPrompt(
+      makeValidTelemetry({
+        event: 'match_end_player_win',
+        phase: 'victory',
+        endReason: 'ko',
+        roster: {
+          playerName: 'PRATHAMESH',
+          rivalName: 'DALE',
+        },
+        player: { ...makeValidTelemetry().player, hp: 60 },
+        enemy: { ...makeValidTelemetry().enemy, hp: 0 },
+      }),
+    );
+    expect(rivalLostPrompt).toContain('YOU LOST');
+    expect(rivalLostPrompt).toContain('PRATHAMESH 60/100 HP [WINNER]');
+    expect(rivalLostPrompt).toContain('YOU (DALE) 0/100 HP [LOSER]');
+    expect(rivalLostPrompt).not.toContain('Match phase: victory');
   });
 });

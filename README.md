@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX), Phase 6B (AI Fighter Forge), and **Phase 6C (16-bit Overworld Chiptune BGM with voice auto-ducking on branch `phase-6c-retro-bgm`, pending review)**.
+**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX), Phase 6B (AI Fighter Forge), Phase 6C (16-bit Overworld Chiptune BGM + full webcam preview), and **banter POV + combat-centered gesture polish on branch `fix-banter-pov-and-gestures` (pending review)**.
 
 ## 1. Instructions for the coding agent
 
@@ -257,6 +257,15 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - Live `POST /api/banter` returned `source: "gemini-live"`, `audioStatus: "gemini-tts"`, and full `audio/wav` speech payload.
 - **Pending manual browser verification:**
   - Open the live HTTPS URL in Chrome/Edge (including an incognito/separate profile) to manually verify camera permission prompt, two-hand tracking, spoken VEX voice playback, chiptune SFX, and full match + restart.
+
+### Gameplay & AI Polish — Rival Banter POV & Gesture Aim/Movement (`fix-banter-pov-and-gestures`)
+
+- **Rival win/loss POV fix (`server/prompts.ts`):** Replaced ambiguous player-centric `Match phase: defeat/victory` wording with unmistakable rival-POV `MATCH RESULT` + `[WINNER]`/`[LOSER]` scoreboard markers so the rival always gloats when it wins and only makes salty excuses when it actually loses.
+- **Combat-centered aiming & responsive movement (`src/game/gestures/GestureInterpreter.ts`, `src/game/input/GestureInput.ts`, `src/game/gestures/WebcamGestureTracker.ts`, `src/components/WebcamPanel.tsx`):**
+  - Anchored neutral right-hand aim to the combat horizon (`~71%` down the arena, between platforms and ground fighters) with a camera-safe `computeRightAimBox` (`bottomY <= 0.86`) so aiming down at ground-level enemies is effortless without dropping your hand out of the webcam frame.
+  - Synced the webcam overlay's orange aim box and horizon guide directly with `computeRightAimBox`, expanded aim sensitivity to `50%–200%`, and halved double-smoothing lag (`rightSmoothingMaxTauMs: 185 → 80`, `aimLerpTauMs: 48 → 24`).
+  - Tightened left-hand horizontal travel (`leftMoveRangeX: 0.145 → 0.105`), added landmark-assisted closed-fist fallback for Shield (`countExtendedFingers === 0`), and added a horizontal-strafe guard on upward jump flicks to prevent accidental jumps while dodging.
+- **CPU difficulty rebalance (`src/game/ai/CpuController.ts`):** Tuned **Easy**, **Normal**, and **Hard** presets to feel genuinely distinct with webcam gestures — Easy is now chill and forgiving (`2.6s` fire pacing, `400ms` reaction, `15%` dodge, `0.38 rad` spread, `52%` speed, `1.6s` opening grace, and damped forged-rival aggression), Normal is a fair back-and-forth fight, and Hard stays fast and punishing (`720ms` pacing, `75ms` reaction, `92%` dodge, predictive lead).
 
 ### Phase 6C — 16-Bit Overworld Chiptune BGM (branch `phase-6c-retro-bgm`)
 

@@ -10,40 +10,40 @@ import type {
 
 export const CPU_DIFFICULTY_PRESETS: Record<CpuDifficulty, CpuDifficultyPreset> = {
   easy: {
-    decisionIntervalMs: 260,
-    reactionDelayMs: 230,
-    fireIntervalMs: 1450,
-    aimSpreadRad: 0.24,
-    dodgeChance: 0.45,
-    moveSpeedScale: 0.72,
-    retreatHpRatio: 0.3,
-    threatHorizonSec: 0.5,
-    shieldHoldMs: 320,
-    dodgeHoldMs: 280,
+    decisionIntervalMs: 420,
+    reactionDelayMs: 400,
+    fireIntervalMs: 2600,
+    aimSpreadRad: 0.38,
+    dodgeChance: 0.15,
+    moveSpeedScale: 0.52,
+    retreatHpRatio: 0.25,
+    threatHorizonSec: 0.38,
+    shieldHoldMs: 260,
+    dodgeHoldMs: 240,
   },
   normal: {
-    decisionIntervalMs: 190,
-    reactionDelayMs: 145,
-    fireIntervalMs: 1050,
-    aimSpreadRad: 0.14,
-    dodgeChance: 0.72,
-    moveSpeedScale: 0.88,
+    decisionIntervalMs: 220,
+    reactionDelayMs: 185,
+    fireIntervalMs: 1350,
+    aimSpreadRad: 0.18,
+    dodgeChance: 0.58,
+    moveSpeedScale: 0.8,
     retreatHpRatio: 0.35,
-    threatHorizonSec: 0.55,
-    shieldHoldMs: 340,
+    threatHorizonSec: 0.52,
+    shieldHoldMs: 330,
     dodgeHoldMs: 300,
   },
   hard: {
-    decisionIntervalMs: 135,
-    reactionDelayMs: 85,
-    fireIntervalMs: 780,
-    aimSpreadRad: 0.075,
-    dodgeChance: 0.9,
+    decisionIntervalMs: 125,
+    reactionDelayMs: 75,
+    fireIntervalMs: 720,
+    aimSpreadRad: 0.06,
+    dodgeChance: 0.92,
     moveSpeedScale: 1.0,
-    retreatHpRatio: 0.4,
-    threatHorizonSec: 0.62,
-    shieldHoldMs: 360,
-    dodgeHoldMs: 320,
+    retreatHpRatio: 0.42,
+    threatHorizonSec: 0.65,
+    shieldHoldMs: 380,
+    dodgeHoldMs: 330,
   },
 };
 
@@ -257,8 +257,13 @@ export class CpuController {
   reset(): void {
     this.behaviorState = 'approach';
     this.decisionCooldownMs = 120;
-    // Brief opening grace period so the CPU does not snipe on frame 1 of a match
-    this.firePacingRemainingMs = 650;
+    // Opening grace period scaled by difficulty so players can settle their hands
+    this.firePacingRemainingMs =
+      this.difficulty === 'easy'
+        ? 1600
+        : this.difficulty === 'normal'
+          ? 850
+          : 550;
     this.defensiveHoldRemainingMs = 0;
     this.threatReactionRemainingMs = 0;
     this.threatTracked = false;
@@ -326,11 +331,13 @@ export class CpuController {
         this.strategyProfile.strategy === 'evasive' ||
         this.strategyProfile.preferredAction === 'dodge' ||
         this.strategyProfile.preferredAction === 'shield'
-          ? 0.14
+          ? this.difficulty === 'easy'
+            ? 0.05
+            : 0.14
           : 0;
       const effectiveDodgeChance = clamp(
         preset.dodgeChance + defenseBonus,
-        0.2,
+        0.1,
         0.96,
       );
 
@@ -521,8 +528,13 @@ export class CpuController {
         this.jumpCooldownMs = 650;
       }
 
-      // Opportunistic parting shot while retreating if not completely passive
-      if (canAttemptShot && aggression >= 0.3 && !player.shieldActive) {
+      // Opportunistic parting shot while retreating (skip on Easy so retreats feel fair)
+      if (
+        this.difficulty !== 'easy' &&
+        canAttemptShot &&
+        aggression >= 0.3 &&
+        !player.shieldActive
+      ) {
         const aim = this.computeImperfectAim(perception, preset);
         this.scheduleNextFireWindow(preset);
         return {
@@ -546,12 +558,20 @@ export class CpuController {
     }
 
     // Priority 3: Attack when in range, cooldown permits, and line of sight is clear
+    const baseWillingness =
+      this.difficulty === 'easy'
+        ? 0.68
+        : this.difficulty === 'hard'
+          ? 0.94
+          : 0.85;
     const attackWillingness =
       preferredAction === 'attack' || strategy === 'aggressive'
-        ? 0.95
+        ? Math.min(0.96, baseWillingness + 0.08)
         : player.shieldActive
-          ? 0.35 // Avoid wasting too much ammo directly into an active player shield
-          : 0.85;
+          ? this.difficulty === 'easy'
+            ? 0.25
+            : 0.35 // Avoid wasting too much ammo directly into an active player shield
+          : baseWillingness;
 
     if (canAttemptShot && this.rng() <= attackWillingness) {
       this.behaviorState = 'attack';
@@ -594,8 +614,10 @@ export class CpuController {
       const nearWallBackingUp =
         Math.sign(move) !== 0 &&
         this.getSpaceInDirection(perception, Math.sign(move)) < 95;
-      const hopChance =
+      const baseHopChance =
         strategy === 'evasive' || preferredAction === 'dodge' ? 0.28 : 0.14;
+      const hopChance =
+        this.difficulty === 'easy' ? baseHopChance * 0.35 : baseHopChance;
 
       if (
         playerAbove ||
@@ -687,16 +709,23 @@ export class CpuController {
     const originX = perception.self.x;
     const originY = perception.self.y - 6;
 
-    // Slight predictive lead only on hard difficulty
-    const leadSec = this.difficulty === 'hard' ? 0.12 : 0;
+    // Predictive lead only on hard difficulty
+    const leadSec = this.difficulty === 'hard' ? 0.15 : 0;
     const targetX = perception.player.x + perception.player.vx * leadSec;
     const targetY = perception.player.y + perception.player.vy * leadSec * 0.5;
 
     const baseAngle = Math.atan2(targetY - originY, targetX - originX);
 
-    // Moving player slightly widens CPU error for fair, readable combat
+    // Moving player widens CPU error for fair, readable combat (especially rewarding dodging on Easy)
     const playerSpeed = Math.hypot(perception.player.vx, perception.player.vy);
-    const motionSpreadBonus = playerSpeed > 180 ? 0.04 : 0;
+    const motionSpreadBonus =
+      playerSpeed > 180
+        ? this.difficulty === 'easy'
+          ? 0.08
+          : this.difficulty === 'hard'
+            ? 0.025
+            : 0.04
+        : 0;
     const maxSpread = preset.aimSpreadRad + motionSpreadBonus;
     const offsetAngle = (this.rng() * 2 - 1) * maxSpread;
     const finalAngle = baseAngle + offsetAngle;
@@ -709,7 +738,11 @@ export class CpuController {
   }
 
   private scheduleNextFireWindow(preset: CpuDifficultyPreset): void {
-    const paceFactor = 0.75 + this.strategyProfile.aggression * 0.5; // 0.75..1.25
+    // Keep forged rival aggression from secretly speeding Easy mode into Normal/Hard
+    const paceFactor =
+      this.difficulty === 'easy'
+        ? 0.85 + this.strategyProfile.aggression * 0.2 // 0.85..1.05
+        : 0.75 + this.strategyProfile.aggression * 0.5; // 0.75..1.25
     const jitter = 0.85 + this.rng() * 0.3;
     this.firePacingRemainingMs = Math.round(
       (preset.fireIntervalMs / paceFactor) * jitter,

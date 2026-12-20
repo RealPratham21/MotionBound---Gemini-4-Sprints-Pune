@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARENA_AIM_NEUTRAL_Y_RATIO,
   computePalmCenter,
   computePinchRatio,
+  computeRightAimBox,
   countExtendedFingers,
   DEFAULT_GESTURE_CALIBRATION,
   GestureInterpreter,
@@ -206,45 +208,48 @@ describe('GestureInterpreter', () => {
       { shootTriggerMode: 'fist' },
     );
 
+    const neutralY = DEFAULT_GESTURE_CALIBRATION.rightNeutral.y;
+    const expectedNeutralAimY = 720 * ARENA_AIM_NEUTRAL_Y_RATIO;
+
     // Entering frame already in Closed_Fist must NOT cause a phantom shot
     expect(
       interpreter.processFrame(
-        [makePhysicalHand('right', 0.72, 0.52, 'Closed_Fist')],
+        [makePhysicalHand('right', 0.72, neutralY, 'Closed_Fist')],
         100,
       ).input.shoot,
     ).toBe(false);
     expect(
       interpreter.processFrame(
-        [makePhysicalHand('right', 0.72, 0.52, 'Closed_Fist')],
+        [makePhysicalHand('right', 0.72, neutralY, 'Closed_Fist')],
         160,
       ).input.shoot,
     ).toBe(false);
 
-    // Show stable Open_Palm at calibrated center -> arms right hand and aims center
+    // Show stable Open_Palm at calibrated center -> arms right hand and aims at combat horizon
     interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       220,
     );
     interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       270,
     );
     const armed = interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       320,
     );
     expect(armed.rightShootState).toBe('armed');
     expect(armed.input.aimX).toBeCloseTo(640, 0);
-    expect(armed.input.aimY).toBeCloseTo(360, 0);
+    expect(armed.input.aimY).toBeCloseTo(expectedNeutralAimY, 0);
 
-    // Clench fist while hand drifts significantly -> aim MUST stay frozen at (640, 360)
+    // Clench fist while hand drifts significantly -> aim MUST stay frozen at neutral combat horizon
     const fist1 = interpreter.processFrame(
       [makePhysicalHand('right', 0.88, 0.7, 'Closed_Fist')],
       370,
     );
     expect(fist1.input.shoot).toBe(false);
     expect(fist1.input.aimX).toBeCloseTo(640, 0);
-    expect(fist1.input.aimY).toBeCloseTo(360, 0);
+    expect(fist1.input.aimY).toBeCloseTo(expectedNeutralAimY, 0);
 
     const fist2 = interpreter.processFrame(
       [makePhysicalHand('right', 0.9, 0.75, 'Closed_Fist')],
@@ -253,7 +258,7 @@ describe('GestureInterpreter', () => {
     expect(fist2.input.shoot).toBe(true);
     expect(fist2.rightShootState).toBe('fired');
     expect(fist2.input.aimX).toBeCloseTo(640, 0);
-    expect(fist2.input.aimY).toBeCloseTo(360, 0);
+    expect(fist2.input.aimY).toBeCloseTo(expectedNeutralAimY, 0);
 
     // Continuing to hold fist must NOT auto-fire
     const heldFist = interpreter.processFrame(
@@ -264,15 +269,15 @@ describe('GestureInterpreter', () => {
 
     // Reopen palm stably -> rearms
     interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       520,
     );
     interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       570,
     );
     const rearmed = interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       620,
     );
     expect(rearmed.rightShootState).toBe('armed');
@@ -281,13 +286,13 @@ describe('GestureInterpreter', () => {
     interpreter.processFrame([], 670);
     expect(
       interpreter.processFrame(
-        [makePhysicalHand('right', 0.72, 0.52, 'Closed_Fist')],
+        [makePhysicalHand('right', 0.72, neutralY, 'Closed_Fist')],
         720,
       ).input.shoot,
     ).toBe(false);
     expect(
       interpreter.processFrame(
-        [makePhysicalHand('right', 0.72, 0.52, 'Closed_Fist')],
+        [makePhysicalHand('right', 0.72, neutralY, 'Closed_Fist')],
         780,
       ).input.shoot,
     ).toBe(false);
@@ -380,43 +385,45 @@ describe('GestureInterpreter', () => {
       arenaHeight: 720,
     });
 
+    const neutralY = DEFAULT_GESTURE_CALIBRATION.rightNeutral.y;
+
     // Establish baseline aim at right neutral
     const base = interpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       100,
     );
     expect(base.input.aimX).toBeCloseTo(640, 0);
 
-    // Sub-deadband tremor (0.002 < 0.004) should NOT jitter the crosshair
+    // Sub-deadband tremor (hypot ~0.002 < 0.0035) should NOT jitter the crosshair
     const jitter = interpreter.processFrame(
-      [makePhysicalHand('right', 0.722, 0.521, 'Open_Palm')],
+      [makePhysicalHand('right', 0.7215, neutralY + 0.001, 'Open_Palm')],
       150,
     );
     expect(jitter.input.aimX).toBeCloseTo(base.input.aimX, 3);
     expect(jitter.input.aimY).toBeCloseTo(base.input.aimY, 3);
 
-    // Lower sensitivity (0.5x) should move crosshair half as far for the same hand offset
+    // Lower sensitivity (0.5x) should move crosshair much less than high sensitivity (1.5x)
     interpreter.setAimSensitivity(0.5);
     const lowSens = interpreter.processFrame(
-      [makePhysicalHand('right', 0.84, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.62, neutralY, 'Open_Palm')],
       200,
     );
-    const deltaLow = lowSens.input.aimX - 640;
+    const deltaLow = 640 - lowSens.input.aimX;
 
     const highSensInterpreter = new GestureInterpreter({
       arenaWidth: 1280,
       arenaHeight: 720,
     });
     highSensInterpreter.processFrame(
-      [makePhysicalHand('right', 0.72, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.72, neutralY, 'Open_Palm')],
       100,
     );
     highSensInterpreter.setAimSensitivity(1.5);
     const highSens = highSensInterpreter.processFrame(
-      [makePhysicalHand('right', 0.84, 0.52, 'Open_Palm')],
+      [makePhysicalHand('right', 0.62, neutralY, 'Open_Palm')],
       200,
     );
-    const deltaHigh = highSens.input.aimX - 640;
+    const deltaHigh = 640 - highSens.input.aimX;
 
     expect(deltaHigh).toBeGreaterThan(deltaLow * 2);
   });
@@ -451,25 +458,28 @@ describe('GestureInterpreter', () => {
     expect(computePinchRatio(pinchedLandmarks)!).toBeLessThan(0.25);
     expect(countExtendedFingers(openLandmarks)).toBe(4);
 
+    const neutralY = DEFAULT_GESTURE_CALIBRATION.rightNeutral.y;
+    const expectedNeutralAimY = 720 * ARENA_AIM_NEUTRAL_Y_RATIO;
+
     // Entering frame already pinched must NOT trigger a phantom shot
     expect(
-      interpreter.processFrame([makePinchHand(0.72, 0.52, true)], 100).input
+      interpreter.processFrame([makePinchHand(0.72, neutralY, true)], 100).input
         .shoot,
     ).toBe(false);
     expect(
-      interpreter.processFrame([makePinchHand(0.72, 0.52, true)], 160).input
+      interpreter.processFrame([makePinchHand(0.72, neutralY, true)], 160).input
         .shoot,
     ).toBe(false);
 
-    // Separate fingers to arm and aim at center
-    interpreter.processFrame([makePinchHand(0.72, 0.52, false)], 220);
+    // Separate fingers to arm and aim at neutral combat horizon
+    interpreter.processFrame([makePinchHand(0.72, neutralY, false)], 220);
     const armed = interpreter.processFrame(
-      [makePinchHand(0.72, 0.52, false)],
+      [makePinchHand(0.72, neutralY, false)],
       270,
     );
     expect(armed.rightShootState).toBe('armed');
     expect(armed.input.aimX).toBeCloseTo(640, 0);
-    expect(armed.input.aimY).toBeCloseTo(360, 0);
+    expect(armed.input.aimY).toBeCloseTo(expectedNeutralAimY, 0);
 
     // Pinch fires 1 shot and freezes aim even if hand shifts slightly
     const fired = interpreter.processFrame(
@@ -479,7 +489,7 @@ describe('GestureInterpreter', () => {
     expect(fired.input.shoot).toBe(true);
     expect(fired.rightShootState).toBe('fired');
     expect(fired.input.aimX).toBeCloseTo(640, 0);
-    expect(fired.input.aimY).toBeCloseTo(360, 0);
+    expect(fired.input.aimY).toBeCloseTo(expectedNeutralAimY, 0);
 
     // Holding pinch does NOT auto-fire
     expect(
@@ -489,14 +499,14 @@ describe('GestureInterpreter', () => {
 
     // Releasing pinch immediately rearms for snappy follow-up shots
     const released = interpreter.processFrame(
-      [makePinchHand(0.72, 0.52, false)],
+      [makePinchHand(0.72, neutralY, false)],
       420,
     );
     expect(released.rightShootState).toBe('armed');
 
     // Second pinch fires cleanly
     const secondShot = interpreter.processFrame(
-      [makePinchHand(0.72, 0.52, true)],
+      [makePinchHand(0.72, neutralY, true)],
       470,
     );
     expect(secondShot.input.shoot).toBe(true);
@@ -539,5 +549,55 @@ describe('GestureInterpreter', () => {
     interpreter.processFrame([openWithNoneLabel], 280);
     const rearmed = interpreter.processFrame([openWithNoneLabel], 340);
     expect(rearmed.rightShootState).toBe('armed');
+  });
+
+  it('reaches ground-level aim easily inside visible camera bounds even when calibrated low', () => {
+    const interpreter = new GestureInterpreter(
+      { arenaWidth: 1280, arenaHeight: 720 },
+      { rightNeutral: { x: 0.72, y: 0.76 }, aimSensitivity: 1.0 },
+    );
+
+    const box = computeRightAimBox(interpreter.getCalibration());
+    expect(box.bottomY).toBeLessThanOrEqual(0.86);
+
+    // Drop hand only to bottomY (0.86 — comfortably inside camera frame) and verify ground reach
+    let aimY = 0;
+    for (let t = 100; t <= 400; t += 50) {
+      aimY = interpreter.processFrame(
+        [makePhysicalHand('right', 0.72, box.bottomY, 'Open_Palm')],
+        t,
+      ).input.aimY;
+    }
+    expect(aimY).toBeGreaterThanOrEqual(660);
+  });
+
+  it('engages left-hand shield via closed-fist landmarks even when MediaPipe outputs None', () => {
+    const interpreter = new GestureInterpreter();
+    const closedNoneHand: HandDetection = {
+      handedness: 'Right', // inverted -> physical left hand
+      handednessScore: 0.95,
+      palm: { x: 1 - 0.28, y: 0.58 },
+      gesture: 'None',
+      gestureScore: 0.1,
+      landmarks: makeHandLandmarks(1 - 0.28, 0.58, { fingersOpen: false }),
+    };
+
+    expect(interpreter.processFrame([closedNoneHand], 100).input.shield).toBe(
+      false,
+    );
+    expect(interpreter.processFrame([closedNoneHand], 160).input.shield).toBe(
+      true,
+    );
+  });
+
+  it('does not trigger accidental jumps during fast horizontal left-hand strafing', () => {
+    const interpreter = new GestureInterpreter();
+    interpreter.processFrame([makePhysicalHand('left', 0.28, 0.58)], 100);
+    // Large horizontal dash (+0.14) with minor accidental upward lift (-0.04)
+    const strafe = interpreter.processFrame(
+      [makePhysicalHand('left', 0.42, 0.54)],
+      150,
+    );
+    expect(strafe.input.jump).toBe(false);
   });
 });

@@ -276,4 +276,47 @@ describe('CpuController', () => {
     expect(afterReset.shield).toBe(false);
     expect(afterReset.shoot).toBe(false);
   });
+
+  it('scales difficulty clearly from forgiving Easy to balanced Normal to sharp Hard', () => {
+    const { easy, normal, hard } = CPU_DIFFICULTY_PRESETS;
+
+    // Easy should be significantly slower, less accurate, and far less dodgy than Normal and Hard
+    expect(easy.fireIntervalMs).toBeGreaterThanOrEqual(2400);
+    expect(easy.fireIntervalMs).toBeGreaterThan(normal.fireIntervalMs);
+    expect(normal.fireIntervalMs).toBeGreaterThan(hard.fireIntervalMs);
+
+    expect(easy.aimSpreadRad).toBeGreaterThan(normal.aimSpreadRad);
+    expect(normal.aimSpreadRad).toBeGreaterThan(hard.aimSpreadRad);
+
+    expect(easy.dodgeChance).toBeLessThanOrEqual(0.2);
+    expect(easy.dodgeChance).toBeLessThan(normal.dodgeChance);
+    expect(normal.dodgeChance).toBeLessThan(hard.dodgeChance);
+
+    expect(easy.reactionDelayMs).toBeGreaterThan(normal.reactionDelayMs);
+    expect(normal.reactionDelayMs).toBeGreaterThan(hard.reactionDelayMs);
+
+    expect(easy.moveSpeedScale).toBeLessThan(normal.moveSpeedScale);
+    expect(normal.moveSpeedScale).toBeLessThan(hard.moveSpeedScale);
+
+    // Easy gives a generous opening grace window before taking its first shot
+    const easyCpu = new CpuController({
+      difficulty: 'easy',
+      strategyProfile: {
+        strategy: 'aggressive',
+        preferredAction: 'attack',
+        aggression: 0.85,
+      },
+      rng: () => 0.1,
+    });
+    easyCpu.reset();
+
+    const clearBattle = makePerception();
+    let firedEarly = false;
+    for (let t = 0; t < 1400; t += 100) {
+      if (easyCpu.update(clearBattle, 100).shoot) {
+        firedEarly = true;
+      }
+    }
+    expect(firedEarly).toBe(false);
+  });
 });
