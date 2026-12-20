@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Express } from 'express';
+import {
+  GeminiForgeService,
+  buildLocalForgedFighters,
+  validateForgeRequest,
+} from './forgeService.js';
+import type { ForgeApiResponse } from './forgeTypes.js';
 import { GeminiBanterService } from './geminiBanterService.js';
 import { BanterBudgetGuard } from './rateLimiter.js';
 import type { BanterApiResponse, HealthApiResponse } from './types.js';
@@ -11,6 +17,7 @@ import {
 
 export interface CreateServerAppOptions {
   banterService: GeminiBanterService;
+  forgeService?: GeminiForgeService;
   budgetGuard?: BanterBudgetGuard;
   staticDir?: string;
 }
@@ -19,6 +26,7 @@ export function createServerApp(options: CreateServerAppOptions): Express {
   const app = express();
   const budgetGuard =
     options.budgetGuard ?? new BanterBudgetGuard({ maxCallsPerMatch: 15 });
+  const forgeService = options.forgeService ?? new GeminiForgeService();
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '32kb' }));
@@ -33,6 +41,37 @@ export function createServerApp(options: CreateServerAppOptions): Express {
       maxCallsPerMatch: budgetGuard.getMaxCallsPerMatch(),
     };
     res.json(payload);
+  });
+
+  app.post('/api/forge', async (req, res) => {
+    const validated = validateForgeRequest(req.body);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const input = validated.data;
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const ipCheck = budgetGuard.checkAndConsumeIp(clientIp);
+    if (!ipCheck.allowed) {
+      res.setHeader(
+        'Retry-After',
+        String(ipCheck.retryAfterSeconds ?? 10),
+      );
+      const fallback = buildLocalForgedFighters(input);
+      const payload: ForgeApiResponse = {
+        player: fallback.player,
+        rival: fallback.rival,
+        source: 'local-fallback',
+        latencyMs: 0,
+        fallbackReason: 'rate_limited',
+      };
+      res.status(429).json(payload);
+      return;
+    }
+
+    const result = await forgeService.forgeFighters(input);
+    res.json(result);
   });
 
   app.post('/api/banter', async (req, res) => {

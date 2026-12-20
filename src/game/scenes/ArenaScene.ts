@@ -31,12 +31,20 @@ import type {
   PlayerInput,
 } from '../types';
 import {
+  DEFAULT_PLAYER_PROFILE,
+  DEFAULT_RIVAL_PROFILE,
+  type FighterProfile,
+  type RivalFighterProfile,
+} from '../forge/types';
+import {
+  buildFighterTextures,
   drawGrassyPlatformCap,
   drawPlatformSupportPillar,
   drawRetroGround,
   drawRetroOverworldBackdrop,
   drawRetroSideWall,
   ensureRetroTextures,
+  hexToNumber,
   RETRO_TEXTURE_KEYS,
 } from '../visuals/RetroPixelArt';
 
@@ -116,6 +124,24 @@ export class ArenaScene extends Phaser.Scene {
 
   private lastSnapshotKey = '';
   private handleHotkeyDown?: (event: KeyboardEvent) => void;
+  private playerProfile: FighterProfile = DEFAULT_PLAYER_PROFILE;
+  private rivalProfile: RivalFighterProfile = DEFAULT_RIVAL_PROFILE;
+  private playerShieldColor = hexToNumber(
+    DEFAULT_PLAYER_PROFILE.palette.shieldColor,
+    0x5ce1ff,
+  );
+  private enemyShieldColor = hexToNumber(
+    DEFAULT_RIVAL_PROFILE.palette.shieldColor,
+    0xffb020,
+  );
+  private playerSparkColor = hexToNumber(
+    DEFAULT_PLAYER_PROFILE.palette.projectileGlow,
+    0x6be6ff,
+  );
+  private enemySparkColor = hexToNumber(
+    DEFAULT_RIVAL_PROFILE.palette.projectileGlow,
+    0xffb020,
+  );
 
   constructor(
     callbacks: ArenaSceneCallbacks,
@@ -140,7 +166,7 @@ export class ArenaScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, width, height);
     this.cameras.main.setBackgroundColor('#6f8cff');
 
-    ensureRetroTextures(this);
+    ensureRetroTextures(this, this.playerProfile, this.rivalProfile);
     drawRetroOverworldBackdrop(this, width, height, floorHeight);
     this.spawnRetroClouds();
 
@@ -179,14 +205,14 @@ export class ArenaScene extends Phaser.Scene {
       this.configData.fighter.playerSpawn.x,
       this.configData.fighter.playerSpawn.y,
       RETRO_TEXTURE_KEYS.playerIdle,
-      0x5ce1ff,
+      this.playerShieldColor,
     );
     this.enemyEntity = this.createFighterEntity(
       'enemy',
       this.configData.fighter.enemySpawn.x,
       this.configData.fighter.enemySpawn.y,
       RETRO_TEXTURE_KEYS.enemyIdle,
-      0xffb020,
+      this.enemyShieldColor,
     );
     this.enemyEntity.sprite.setFlipX(true);
 
@@ -219,6 +245,16 @@ export class ArenaScene extends Phaser.Scene {
 
     // Quick restart hotkey
     this.handleHotkeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
       if (event.code === 'KeyR' && !event.repeat) {
         if (this.matchState.phase !== 'ready') {
           this.restartMatch();
@@ -269,7 +305,7 @@ export class ArenaScene extends Phaser.Scene {
         this.spawnPixelBurst(
           this.playerEntity.sprite.x,
           this.playerEntity.sprite.y,
-          0x7cf0ff,
+          this.playerShieldColor,
           14,
         );
         this.emitCombatEvent({ type: 'player_shield_break' });
@@ -279,7 +315,7 @@ export class ArenaScene extends Phaser.Scene {
         this.spawnPixelBurst(
           this.enemyEntity.sprite.x,
           this.enemyEntity.sprite.y,
-          0xffb020,
+          this.enemyShieldColor,
           14,
         );
       }
@@ -327,6 +363,67 @@ export class ArenaScene extends Phaser.Scene {
 
   setCpuStrategyProfile(profile: Partial<CpuStrategyProfile>): void {
     this.cpuController.setStrategyProfile(profile);
+    this.emitSnapshot(true);
+  }
+
+  setFighterProfiles(
+    player: FighterProfile,
+    rival: RivalFighterProfile,
+  ): void {
+    this.playerProfile = player;
+    this.rivalProfile = rival;
+    this.playerShieldColor = hexToNumber(player.palette.shieldColor, 0x5ce1ff);
+    this.enemyShieldColor = hexToNumber(rival.palette.shieldColor, 0xffb020);
+    this.playerSparkColor = hexToNumber(player.palette.projectileGlow, 0x6be6ff);
+    this.enemySparkColor = hexToNumber(rival.palette.projectileGlow, 0xffb020);
+
+    if (this.textures) {
+      buildFighterTextures(this, 'player', player, true);
+      buildFighterTextures(this, 'enemy', rival, true);
+    }
+
+    if (this.playerEntity) {
+      this.playerEntity.shieldRing.setFillStyle(this.playerShieldColor, 0.22);
+      this.playerEntity.shieldRing.setStrokeStyle(4, this.playerShieldColor, 0.95);
+      this.playerEntity.sprite.setTexture(this.playerEntity.sprite.texture.key);
+    }
+    if (this.enemyEntity) {
+      this.enemyEntity.shieldRing.setFillStyle(this.enemyShieldColor, 0.22);
+      this.enemyEntity.shieldRing.setStrokeStyle(4, this.enemyShieldColor, 0.95);
+      this.enemyEntity.sprite.setTexture(this.enemyEntity.sprite.texture.key);
+    }
+
+    this.cpuController.setStrategyProfile(rival.strategyProfile);
+    this.emitSnapshot(true);
+  }
+
+  returnToReady(): void {
+    this.clearProjectiles();
+    this.clearParticles();
+    this.clearFeedbackTexts();
+
+    this.matchState = resetMatchState(this.configData, false);
+    this.prevMatchPhase = this.matchState.phase;
+    this.playerInput?.reset();
+    this.cpuController.reset();
+
+    if (this.playerEntity) {
+      this.resetFighterEntity(
+        this.playerEntity,
+        this.configData.fighter.playerSpawn.x,
+        this.configData.fighter.playerSpawn.y,
+        false,
+      );
+    }
+    if (this.enemyEntity) {
+      this.resetFighterEntity(
+        this.enemyEntity,
+        this.configData.fighter.enemySpawn.x,
+        this.configData.fighter.enemySpawn.y,
+        true,
+      );
+    }
+
     this.emitSnapshot(true);
   }
 
@@ -842,7 +939,7 @@ export class ArenaScene extends Phaser.Scene {
     this.spawnPixelBurst(
       startX,
       startY,
-      owner === 'player' ? 0x6be6ff : 0xffb020,
+      owner === 'player' ? this.playerSparkColor : this.enemySparkColor,
       4,
     );
 
@@ -890,7 +987,9 @@ export class ArenaScene extends Phaser.Scene {
         this.spawnPixelBurst(
           projectile.sprite.x,
           projectile.sprite.y,
-          targetEntity.id === 'player' ? 0x6be6ff : 0xffd83d,
+          targetEntity.id === 'player'
+            ? this.playerShieldColor
+            : this.enemyShieldColor,
           10,
         );
         this.spawnFloatingText(
@@ -969,7 +1068,9 @@ export class ArenaScene extends Phaser.Scene {
         this.spawnTrailSpark(
           proj.sprite.x,
           proj.sprite.y,
-          proj.owner === 'player' ? 0x6be6ff : 0xffb020,
+          proj.owner === 'player'
+            ? this.playerSparkColor
+            : this.enemySparkColor,
         );
       }
 

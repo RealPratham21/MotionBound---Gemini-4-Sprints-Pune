@@ -1,3 +1,4 @@
+import type { FighterProfile, RivalFighterProfile } from '../forge/types';
 import type { MatchSnapshot } from '../types';
 import { BanterAudioPlayer } from './BanterAudioPlayer';
 import { BanterTelemetryTracker } from './BanterTelemetryTracker';
@@ -6,6 +7,7 @@ import type {
   BanterDisplayState,
   BanterEventType,
   BanterResponsePayload,
+  BanterRosterContext,
   CombatTelemetryEvent,
   HealthResponsePayload,
 } from './types';
@@ -50,6 +52,7 @@ export class BanterController {
   private matchGeneration = 0;
   private inFlightController: AbortController | null = null;
   private recentLines: string[] = [];
+  private roster?: BanterRosterContext;
   private disposed = false;
 
   private state: BanterDisplayState = {
@@ -128,6 +131,21 @@ export class BanterController {
 
   toggleMute(): void {
     this.setMuted(!this.state.isMuted);
+  }
+
+  setRoster(player: FighterProfile, rival: RivalFighterProfile): void {
+    this.roster = {
+      playerName: player.name,
+      playerTitle: player.title,
+      playerDescription: player.description,
+      rivalName: rival.name,
+      rivalTitle: rival.title,
+      rivalPersona: rival.persona,
+      rivalVoice: rival.voice,
+    };
+    this.updateState({
+      speaker: rival.name.toUpperCase(),
+    });
   }
 
   resetForNewMatch(): void {
@@ -211,6 +229,7 @@ export class BanterController {
       snapshot,
       this.recentLines,
       !this.state.isMuted,
+      this.roster,
     );
 
     this.updateState({ isLoading: true });

@@ -2,6 +2,7 @@ import 'dotenv/config';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServerApp } from './app.js';
+import { GeminiForgeService } from './forgeService.js';
 import { GeminiBanterService } from './geminiBanterService.js';
 import { BanterBudgetGuard } from './rateLimiter.js';
 
@@ -22,12 +23,18 @@ const banterService = new GeminiBanterService({
   maxCallsPerMatch,
 });
 
+const forgeService = new GeminiForgeService({
+  apiKey: process.env.GEMINI_API_KEY,
+  model: process.env.GEMINI_BANTER_MODEL,
+});
+
 const budgetGuard = new BanterBudgetGuard({
   maxCallsPerMatch,
 });
 
 const app = createServerApp({
   banterService,
+  forgeService,
   budgetGuard,
   staticDir: distDir,
 });

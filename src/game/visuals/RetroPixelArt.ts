@@ -1,4 +1,11 @@
 import Phaser from 'phaser';
+import {
+  DEFAULT_PLAYER_PROFILE,
+  DEFAULT_RIVAL_PROFILE,
+  type FighterAccessory,
+  type FighterHeadgear,
+  type FighterProfile,
+} from '../forge/types';
 
 export const RETRO_PALETTE = {
   skyTop: 0x6f8cff,
@@ -44,384 +51,435 @@ export const RETRO_TEXTURE_KEYS = {
 } as const;
 
 type PaletteMap = Record<string, string>;
+type PoseName = 'idle' | 'run1' | 'run2' | 'jump' | 'shoot' | 'hit';
 
-const PLAYER_COLORS: PaletteMap = {
-  K: '#141824', // crisp black pixel outline
-  C: '#1ca8f5', // vibrant cobalt/cyan cap & tunic
-  L: '#6be6ff', // bright cyan highlight
-  D: '#0f5c99', // deep blue shade
-  S: '#ffd0a6', // warm skin tone
-  P: '#e09e70', // skin shade
-  W: '#ffffff', // crisp white gloves / headband stripe
-  G: '#ffd83d', // gold buckle / emblem
-  B: '#2b3a67', // navy pants / boots trim
-  R: '#ff4f4f', // bright red scarf accent
+export function hexToNumber(hex: string | undefined, fallback: number): number {
+  if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
+    return fallback;
+  }
+  return Number.parseInt(hex.slice(1), 16);
+}
+
+function darkenHex(hex: string, factor = 0.78): string {
+  const num = hexToNumber(hex, 0x808080);
+  const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 0xff) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 0xff) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((num & 0xff) * factor)));
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+function buildPaletteMap(profile: FighterProfile): PaletteMap {
+  const p = profile.palette;
+  return {
+    K: '#141824', // crisp black pixel outline
+    C: p.primary, // primary outfit/armor
+    L: p.highlight, // bright highlight
+    D: p.shadow, // deep shade
+    S: p.skin, // face / mask base
+    P: darkenHex(p.skin, 0.84), // subtle face shade
+    E: p.eyes, // eye / visor glow
+    W: '#ffffff', // crisp specular / white trim
+    G: '#ffd83d', // gold buckle / crown / emblem
+    B: p.boots, // pants / boots
+    A: p.accent, // vibrant scarf / cape / wings accent
+    Q: p.projectileCore, // energy / projectile core
+    M: p.projectileGlow, // energy / projectile glow
+  };
+}
+
+// 16 x 22 base fighter poses (rows 0..3 reserved for headgear overlay,
+// rows 4..7 face/eyes, rows 8..21 torso/arms/legs/boots).
+const BASE_POSE_GRIDS: Record<PoseName, readonly string[]> = {
+  idle: [
+    '................',
+    '................',
+    '................',
+    '....KKKKKKKK....',
+    '..KCSSSSSSSSCK..',
+    '.KKSSESSSSESKK..',
+    '..KSSESSSSESSK..',
+    '..KSSSPPPPSSSK..',
+    '...KDDDDDDDDK...',
+    '..KCCCKGGKCCCK..',
+    '.KWLCCGGGGCCLWK.',
+    '.KWWCCCCCCCCWWK.',
+    '.KWWKCCCCCCKWWK.',
+    '..KK.KCCCCK.KK..',
+    '....KBBBBBBK....',
+    '...KBBBKBBBBK...',
+    '...KBBBK.KBBK...',
+    '...KBBBK.KBBK...',
+    '..KCCCCK.KCCCK..',
+    '..KDDDDK.KDDDK..',
+    '..KKKKKK.KKKKK..',
+    '................',
+  ],
+  run1: [
+    '................',
+    '................',
+    '................',
+    '....KKKKKKKK....',
+    '..KCSSSSSSSSCK..',
+    '.KKSSESSSSESKK..',
+    '..KSSESSSSESSK..',
+    '..KSSSPPPPSSSK..',
+    '..KDDDDDDDDDK...',
+    '.KWWCCGGGGCCCK..',
+    '.KWWCCCCCCCCWWK.',
+    '..KKKCCCCCCKWWK.',
+    '....KCCCCCCKKK..',
+    '...KBBBBBBBBK...',
+    '..KBBBK..KBBBK..',
+    '.KBBBK....KBBBK.',
+    '.KCCCK....KBBBK.',
+    '.KDDDK.....KCCCK',
+    '.KKKKK.....KDDDK',
+    '...........KKKKK',
+    '................',
+    '................',
+  ],
+  run2: [
+    '................',
+    '................',
+    '................',
+    '................',
+    '....KKKKKKKK....',
+    '..KCSSSSSSSSCK..',
+    '.KKSSESSSSESKK..',
+    '..KSSESSSSESSK..',
+    '..KSSSPPPPSSSK..',
+    '...KDDDDDDDDK...',
+    '..KCCCGGGGCCWWK.',
+    '..KWWCCCCCCKWWK.',
+    '..KWWKCCCCCKKK..',
+    '...KKKBBBBBK....',
+    '....KBBKBBBK....',
+    '...KBBK.KBBK....',
+    '...KCCK.KCCK....',
+    '...KDDK.KDDK....',
+    '...KKKK.KKKK....',
+    '................',
+    '................',
+    '................',
+  ],
+  jump: [
+    '................',
+    '................',
+    '................',
+    '....KKKKKKKK..KK',
+    '..KCSSSSSSSSCKWK',
+    '.KKSSESSSSESKKCK',
+    '..KSSESSSSESSCK.',
+    '..KSSSPPPPSSSK..',
+    '..KDDDDDDDDDK...',
+    '.KWWCCGGGGCCCK..',
+    '.KWWCCCCCCCCK...',
+    '..KKKCCCCCCK....',
+    '...KBBBBBBBBK...',
+    '..KBBBK..KBBBK..',
+    '..KCCCK...KCCCK.',
+    '..KDDDK...KDDDK.',
+    '..KKKKK...KKKKK.',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
+  shoot: [
+    '................',
+    '................',
+    '................',
+    '....KKKKKKKK....',
+    '..KCSSSSSSSSCK..',
+    '.KKSSESSSSESKK..',
+    '..KSSESSSSESSK..',
+    '..KSSSPPPPSSSK..',
+    '...KDDDDDDDDK...',
+    '..KCCCGGGGCCCKKK',
+    '.KWLCCCCCCCCQMWK',
+    '.KWWCCCCCCCCWWWK',
+    '..KKKCCCCCCCKKKK',
+    '....KBBBBBBK....',
+    '...KBBBKBBBBK...',
+    '..KBBBK..KBBBK..',
+    '..KCCCK..KCCCK..',
+    '..KDDDK..KDDDK..',
+    '..KKKKK..KKKKK..',
+    '................',
+    '................',
+    '................',
+  ],
+  hit: [
+    '................',
+    '................',
+    '................',
+    '...KKKKKKKK.....',
+    '..KWWWWWWWWK....',
+    '.KWSSSSSSSSWK...',
+    '..KSSWSSSSWSK...',
+    '..KSSSPPPPSSK...',
+    '...KDDDDDDDK....',
+    '.KWWCCGGGGCCWWK.',
+    '.KWWCCCCCCCCWWK.',
+    '..KK.KCCCCK.KK..',
+    '....KBBBBBBK....',
+    '...KBBK..KBBK...',
+    '..KCCCK..KCCCK..',
+    '..KDDDK..KDDDK..',
+    '..KKKKK..KKKKK..',
+    '................',
+    '................',
+    '................',
+    '................',
+    '................',
+  ],
 };
 
-const ENEMY_COLORS: PaletteMap = {
-  K: '#141824', // crisp black pixel outline
-  C: '#e63939', // fierce crimson rival armor
-  L: '#ff7a59', // bright orange-red highlight
-  D: '#8a1924', // deep maroon shade
-  S: '#352a45', // dark visor mask
-  P: '#ffd83d', // glowing golden eyes / horns
-  W: '#fff4c2', // specular glint
-  G: '#ffb020', // gold shoulder/belt trim
-  B: '#241c33', // dark iron boots / greaves
-  R: '#ff922b', // flame cape accent
+// 16 x 6 headgear layers drawn onto rows 0..5 (shifted +1 row on run2 for bounce)
+const HEADGEAR_GRIDS: Record<FighterHeadgear, readonly string[]> = {
+  cap: [
+    '....KKKKKKKK....',
+    '...KLLLLLLLLK...',
+    '..KLCCCCCCCCLK..',
+    '..KWWWWWWWWWWK..',
+    '................',
+    '................',
+  ],
+  horns: [
+    '..KK........KK..',
+    '..KAK..KK..KAK..',
+    '..KGAKKKKKKAGK..',
+    '...KCCCCCCCCK...',
+    '................',
+    '................',
+  ],
+  crown: [
+    '...K...KK...K...',
+    '..KGK.KGGK.KGK..',
+    '..KGGKGGGGKGGK..',
+    '..KGAKGWGKGAGK..',
+    '...KKKKKKKKKK...',
+    '................',
+  ],
+  hood: [
+    '.....KKKKKK.....',
+    '...KKDDDDDDKK...',
+    '..KDDCCCCCCDDK..',
+    '..KDCLLLLLLCDK..',
+    '..KD........DK..',
+    '..KD........DK..',
+  ],
+  visor: [
+    '....KKKKKKKK....',
+    '...KLLLLLLLLK...',
+    '..KCCCCCCCCCCK..',
+    '..KDDDDDDDDDDK..',
+    '..KKEEEEEEEEKK..',
+    '..KKEMWWWWMEKK..',
+  ],
+  wizard_hat: [
+    '.......KKK......',
+    '......KCCCK.....',
+    '....KKCCCCCK....',
+    '.KKKAAAAAAAACKK.',
+    '.KCCCCCCCCCCCCK.',
+    '..KKKKKKKKKKKK..',
+  ],
+  samurai: [
+    '..KK........KK..',
+    '...KGK.KK.KGK...',
+    '..KDCGGGGGGCDK..',
+    '.KDDCCCCCCCCDDK.',
+    '.KD..........DK.',
+    '................',
+  ],
+  mohawk: [
+    '......KKKK......',
+    '.....KAAAAK.....',
+    '.....KALLAK.....',
+    '....KKCCCCKK....',
+    '................',
+    '................',
+  ],
 };
 
-// 16 x 22 pixel hero frames (BOLT)
-const PLAYER_IDLE_GRID = [
-  '....KKKKKKKK....',
-  '...KLLLLLLLLK...',
-  '..KLCCCCCCCCLK..',
-  '..KWWWWWWWWWWK..',
-  '..KCSSSSSSSSCK..',
-  '.KKSSKSSSSKSSKK.',
-  '..KSSKSSSSKSSK..',
-  '..KSSSPPPPSSSK..',
-  '...KRRRRRRRRK...',
-  '..KCCCKGGKCCCK..',
-  '.KWLCCGGGGCCLWK.',
-  '.KWWCCCCCCCCWWK.',
-  '.KWWKCCCCCCKWWK.',
-  '..KK.KCCCCK.KK..',
-  '....KBBBBBBK....',
-  '...KBBBKBBBBK...',
-  '...KBBBK.KBBK...',
-  '...KBBBK.KBBK...',
-  '..KCCCCK.KCCCK..',
-  '..KDDDDK.KDDDK..',
-  '..KKKKKK.KKKKK..',
-  '................',
-];
+function cloneGrid(grid: readonly string[]): string[][] {
+  return grid.map((row) => row.split(''));
+}
 
-const PLAYER_RUN1_GRID = [
-  '....KKKKKKKK....',
-  '...KLLLLLLLLK...',
-  '..KLCCCCCCCCLK..',
-  '..KWWWWWWWWWWK..',
-  '..KCSSSSSSSSCK..',
-  '.KKSSKSSSSKSSKK.',
-  '..KSSKSSSSKSSK..',
-  '..KSSSPPPPSSSK..',
-  '..KRRRRRRRRRK...',
-  '.KWWCCGGGGCCCK..',
-  '.KWWCCCCCCCCWWK.',
-  '..KKKCCCCCCKWWK.',
-  '....KCCCCCCKKK..',
-  '...KBBBBBBBBK...',
-  '..KBBBK..KBBBK..',
-  '.KBBBK....KBBBK.',
-  '.KCCCK....KBBBK.',
-  '.KDDDK.....KCCCK',
-  '.KKKKK.....KDDDK',
-  '...........KKKKK',
-  '................',
-  '................',
-];
+function stampOverlay(
+  canvas: string[][],
+  overlay: readonly string[],
+  yOffset = 0,
+  xOffset = 0,
+  onlyOnEmpty = false,
+): void {
+  for (let y = 0; y < overlay.length; y += 1) {
+    const ty = y + yOffset;
+    if (ty < 0 || ty >= canvas.length) continue;
+    const row = overlay[y];
+    for (let x = 0; x < row.length; x += 1) {
+      const ch = row[x];
+      if (ch === '.') continue;
+      const tx = x + xOffset;
+      if (tx < 0 || tx >= canvas[ty].length) continue;
+      if (onlyOnEmpty && canvas[ty][tx] !== '.') continue;
+      canvas[ty][tx] = ch;
+    }
+  }
+}
 
-const PLAYER_RUN2_GRID = [
-  '................',
-  '....KKKKKKKK....',
-  '...KLLLLLLLLK...',
-  '..KLCCCCCCCCLK..',
-  '..KWWWWWWWWWWK..',
-  '..KCSSSSSSSSCK..',
-  '.KKSSKSSSSKSSKK.',
-  '..KSSKSSSSKSSK..',
-  '..KSSSPPPPSSSK..',
-  '...KRRRRRRRRK...',
-  '..KCCCGGGGCCWWK.',
-  '..KWWCCCCCCKWWK.',
-  '..KWWKCCCCCKKK..',
-  '...KKKBBBBBK....',
-  '....KBBKBBBK....',
-  '...KBBK.KBBK....',
-  '...KCCK.KCCK....',
-  '...KDDK.KDDK....',
-  '...KKKK.KKKK....',
-  '................',
-  '................',
-  '................',
-];
+function applyAccessory(
+  canvas: string[][],
+  accessory: FighterAccessory,
+  pose: PoseName,
+  yShift: number,
+): void {
+  if (accessory === 'none') return;
 
-const PLAYER_JUMP_GRID = [
-  '....KKKKKKKK..KK',
-  '...KLLLLLLLLKKWK',
-  '..KLCCCCCCCCLKWK',
-  '..KWWWWWWWWWWKCK',
-  '..KCSSSSSSSSCCK.',
-  '.KKSSKSSSSKSSK..',
-  '..KSSKSSSSKSSK..',
-  '..KSSSPPPPSSSK..',
-  '..KRRRRRRRRRK...',
-  '.KWWCCGGGGCCCK..',
-  '.KWWCCCCCCCCK...',
-  '..KKKCCCCCCK....',
-  '...KBBBBBBBBK...',
-  '..KBBBK..KBBBK..',
-  '..KCCCK...KCCCK.',
-  '..KDDDK...KDDDK.',
-  '..KKKKK...KKKKK.',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-];
+  if (accessory === 'scarf') {
+    const scarfNeck = [
+      '...KAAAAAAAAK...',
+    ];
+    stampOverlay(canvas, scarfNeck, 8 + yShift);
+    // Fluttering pixel tail on the left side
+    const tail =
+      pose === 'run1' || pose === 'jump'
+        ? [
+            'KKAA............',
+            'KAAK............',
+          ]
+        : [
+            '.KAA............',
+            '.KAK............',
+          ];
+    stampOverlay(canvas, tail, 9 + yShift, 0, true);
+    return;
+  }
 
-const PLAYER_SHOOT_GRID = [
-  '....KKKKKKKK....',
-  '...KLLLLLLLLK...',
-  '..KLCCCCCCCCLK..',
-  '..KWWWWWWWWWWK..',
-  '..KCSSSSSSSSCK..',
-  '.KKSSKSSSSKSSKK.',
-  '..KSSKSSSSKSSK..',
-  '..KSSSPPPPSSSK..',
-  '...KRRRRRRRRK...',
-  '..KCCCGGGGCCCKKK',
-  '.KWLCCCCCCCCLLWK',
-  '.KWWCCCCCCCCWWWK',
-  '..KKKCCCCCCCKKKK',
-  '....KBBBBBBK....',
-  '...KBBBKBBBBK...',
-  '..KBBBK..KBBBK..',
-  '..KCCCK..KCCCK..',
-  '..KDDDK..KDDDK..',
-  '..KKKKK..KKKKK..',
-  '................',
-  '................',
-  '................',
-];
+  if (accessory === 'cape') {
+    const capeBack =
+      pose === 'jump' || pose === 'run1'
+        ? [
+            '.KK..........KK.',
+            'KAAK........KAAK',
+            'KADK........KDAK',
+            'KADK........KDAK',
+            '.KK..........KK.',
+          ]
+        : [
+            '.KK..........KK.',
+            '.KAK........KAK.',
+            '.KADK......KDAK.',
+            '.KADK......KDAK.',
+            '..KK........KK..',
+          ];
+    stampOverlay(canvas, capeBack, 9 + yShift, 0, true);
+    // Clasp bar at collar
+    stampOverlay(canvas, ['..KKAAAAAAAAKK..'], 8 + yShift);
+    return;
+  }
 
-const PLAYER_HIT_GRID = [
-  '...KKKKKKKK.....',
-  '..KWWWWWWWWK....',
-  '.KWLLLLLLLLWK...',
-  '.KWCCCCCCCCWK...',
-  '.KWSSSSSSSSWK...',
-  '..KSSWSSSSWSK...',
-  '..KSSSPPPPSSK...',
-  '...KRRRRRRRK....',
-  '.KWWCCGGGGCCWWK.',
-  '.KWWCCCCCCCCWWK.',
-  '..KK.KCCCCK.KK..',
-  '....KBBBBBBK....',
-  '...KBBK..KBBK...',
-  '..KCCCK..KCCCK..',
-  '..KDDDK..KDDDK..',
-  '..KKKKK..KKKKK..',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-];
+  if (accessory === 'wings') {
+    const wings =
+      pose === 'jump'
+        ? [
+            'KKK..........KKK',
+            'KAWK........KWAK',
+            'KAAK........KAAK',
+            '.KK..........KK.',
+          ]
+        : [
+            '.KK..........KK.',
+            'KAWK........KWAK',
+            'KAAK........KAAK',
+            'KAK..........KAK',
+            '.K............K.',
+          ];
+    stampOverlay(canvas, wings, pose === 'jump' ? 6 + yShift : 8 + yShift, 0, true);
+    return;
+  }
 
-// 16 x 22 pixel rival frames (VEX)
-const ENEMY_IDLE_GRID = [
-  '..KK........KK..',
-  '..KPK..KK..KPK..',
-  '..KGPKKKKKKPGK..',
-  '...KCCCCCCCCK...',
-  '..KLCCCCCCCCLK..',
-  '..KCSSSSSSSSCK..',
-  '..KSSPPSSPPSSK..',
-  '..KSSWPSSWPSSK..',
-  '..KDDDDDDDDDDK..',
-  '.KRRKGGGGGGKRRK.',
-  '.KRKCCCCCCCCKRK.',
-  '.KKGCCCCCCCCGKK.',
-  '..KGGCCCCCCGGK..',
-  '..KK.KCCCCK.KK..',
-  '....KBBBBBBK....',
-  '...KBBBKBBBBK...',
-  '...KBBBK.KBBK...',
-  '...KBBBK.KBBK...',
-  '..KCCCCK.KCCCK..',
-  '..KDDDDK.KDDDK..',
-  '..KKKKKK.KKKKK..',
-  '................',
-];
+  if (accessory === 'jetpack') {
+    const pack =
+      pose === 'jump' || pose === 'run1'
+        ? [
+            'KK............KK',
+            'KDK..........KDK',
+            'KAK..........KAK',
+            'KMK..........KMK',
+            '.Q............Q.',
+          ]
+        : [
+            'KK............KK',
+            'KDK..........KDK',
+            'KAK..........KAK',
+            'KK............KK',
+          ];
+    stampOverlay(canvas, pack, 9 + yShift, 0, true);
+    return;
+  }
 
-const ENEMY_RUN1_GRID = [
-  '..KK........KK..',
-  '..KPK..KK..KPK..',
-  '..KGPKKKKKKPGK..',
-  '...KCCCCCCCCK...',
-  '..KLCCCCCCCCLK..',
-  '..KCSSSSSSSSCK..',
-  '..KSSPPSSPPSSK..',
-  '..KSSWPSSWPSSK..',
-  '..KDDDDDDDDDDK..',
-  '.KRRKGGGGGGKK...',
-  '.KGGCCCCCCCCGGK.',
-  '..KKKCCCCCCKGGK.',
-  '....KCCCCCCKKK..',
-  '...KBBBBBBBBK...',
-  '..KBBBK..KBBBK..',
-  '.KBBBK....KBBBK.',
-  '.KCCCK....KBBBK.',
-  '.KDDDK.....KCCCK',
-  '.KKKKK.....KDDDK',
-  '...........KKKKK',
-  '................',
-  '................',
-];
+  if (accessory === 'halo') {
+    // Crisp floating glowing halo ring right across the top row
+    const halo = ['....KKGGGGKK....'];
+    stampOverlay(canvas, halo, 0, 0, false);
+  }
+}
 
-const ENEMY_RUN2_GRID = [
-  '................',
-  '..KK........KK..',
-  '..KPK..KK..KPK..',
-  '..KGPKKKKKKPGK..',
-  '...KCCCCCCCCK...',
-  '..KLCCCCCCCCLK..',
-  '..KCSSSSSSSSCK..',
-  '..KSSPPSSPPSSK..',
-  '..KSSWPSSWPSSK..',
-  '..KDDDDDDDDDDK..',
-  '..KRRGGGGGGKGGK.',
-  '..KGGCCCCCCKGGK.',
-  '..KKKCCCCCCKKK..',
-  '....KBBBBBBK....',
-  '....KBBKBBBK....',
-  '...KBBK.KBBK....',
-  '...KCCK.KCCK....',
-  '...KDDK.KDDK....',
-  '...KKKK.KKKK....',
-  '................',
-  '................',
-  '................',
-];
+function composeFighterGrid(profile: FighterProfile, pose: PoseName): string[] {
+  const grid = cloneGrid(BASE_POSE_GRIDS[pose]);
+  const yShift = pose === 'run2' ? 1 : 0;
 
-const ENEMY_JUMP_GRID = [
-  '..KK........KK..',
-  '..KPK..KK..KPK..',
-  '..KGPKKKKKKPGK..',
-  '...KCCCCCCCCK...',
-  '..KLCCCCCCCCLK..',
-  '..KCSSSSSSSSCK..',
-  '..KSSPPSSPPSSK..',
-  '..KSSWPSSWPSSK..',
-  '..KDDDDDDDDDDK..',
-  '.KGGKGGGGGGKGGK.',
-  '.KGGCCCCCCCCGGK.',
-  '..KKKCCCCCCKKK..',
-  '...KBBBBBBBBK...',
-  '..KBBBK..KBBBK..',
-  '..KCCCK...KCCCK.',
-  '..KDDDK...KDDDK.',
-  '..KKKKK...KKKKK.',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-];
+  // Apply accessory first for behind-body layers, then headgear on top
+  applyAccessory(grid, profile.accessory, pose, yShift);
 
-const ENEMY_SHOOT_GRID = [
-  '..KK........KK..',
-  '..KPK..KK..KPK..',
-  '..KGPKKKKKKPGK..',
-  '...KCCCCCCCCK...',
-  '..KLCCCCCCCCLK..',
-  '..KCSSSSSSSSCK..',
-  '..KSSPPSSPPSSK..',
-  '..KSSWPSSWPSSK..',
-  '..KDDDDDDDDDDK..',
-  '.KRRKGGGGGGCKKK.',
-  '.KRKCCCCCCCCPPWK',
-  '.KKGCCCCCCCCGGWK',
-  '..KKKCCCCCCCKKKK',
-  '....KBBBBBBK....',
-  '...KBBBKBBBBK...',
-  '..KBBBK..KBBBK..',
-  '..KCCCK..KCCCK..',
-  '..KDDDK..KDDDK..',
-  '..KKKKK..KKKKK..',
-  '................',
-  '................',
-  '................',
-];
+  const headgearGrid = HEADGEAR_GRIDS[profile.headgear] ?? HEADGEAR_GRIDS.cap;
+  stampOverlay(grid, headgearGrid, yShift, 0, false);
 
-const ENEMY_HIT_GRID = [
-  '..KK........KK..',
-  '..KWK..KK..KWK..',
-  '..KWWKKKKKKWWK..',
-  '...KWWWWWWWWK...',
-  '..KWCCCCCCCCWK..',
-  '..KSSWWSSWWSSK..',
-  '..KDDDDDDDDDDK..',
-  '.KWWKGGGGGGKWWK.',
-  '.KWWCCCCCCCCWWK.',
-  '..KK.KCCCCK.KK..',
-  '....KBBBBBBK....',
-  '...KBBK..KBBK...',
-  '..KCCCK..KCCCK..',
-  '..KDDDK..KDDDK..',
-  '..KKKKK..KKKKK..',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-  '................',
-];
+  // Re-stamp halo on top of tall headgear so it always floats visibly
+  if (profile.accessory === 'halo') {
+    stampOverlay(grid, ['....KKGGGGKK....'], 0, 0, false);
+  }
 
-// 10x10 spinning pixel plasma/fireballs
-const PROJ_PLAYER_1 = [
+  // On hit pose, brighten upper outline pixels to crisp white flash
+  if (pose === 'hit') {
+    for (let y = 0; y < 5; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        if (grid[y][x] === 'L' || grid[y][x] === 'C') {
+          grid[y][x] = 'W';
+        }
+      }
+    }
+  }
+
+  return grid.map((row) => row.join(''));
+}
+
+// 10x10 spinning pixel energy/fireballs using dynamic Q (core), M (glow), C (primary), W (spark)
+const PROJ_FRAME_1 = [
   '...KKKK...',
-  '.KKLLLLKK.',
-  '.KLWWWWLK.',
-  'KLWWCCWWLK',
-  'KWWCCCCWWK',
-  'KWWCCCCWWK',
-  'KLWWCCWWLK',
-  '.KLWWWWLK.',
-  '.KKLLLLKK.',
-  '...KKKK...',
-];
-
-const PROJ_PLAYER_2 = [
-  '..KK..KK..',
-  '.KLLKKLLK.',
-  'KLWWWWWWLK',
-  'KWWCWWCWWK',
-  '.KWCCCCWK.',
-  '.KWCCCCWK.',
-  'KWWCWWCWWK',
-  'KLWWWWWWLK',
-  '.KLLKKLLK.',
-  '..KK..KK..',
-];
-
-const PROJ_ENEMY_1 = [
-  '...KKKK...',
-  '.KKRRRRKK.',
-  '.KRGGGGKR.',
-  'KRGWWWWGRK',
-  'KRGWWWWGRK',
-  'KRGGGGGGKK',
-  'KCRGGGGCRK',
-  '.KCRRRRKK.',
+  '.KKMMMMKK.',
+  '.KMWWWWMK.',
+  'KMWWQQWWMK',
+  'KWWQQQQWWK',
+  'KWWQQQQWWK',
+  'KMWWQQWWMK',
+  '.KMWWWWMK.',
   '.KKCCCCKK.',
   '...KKKK...',
 ];
 
-const PROJ_ENEMY_2 = [
+const PROJ_FRAME_2 = [
   '..KK..KK..',
-  '.KRRKKRRK.',
-  'KRGGGGGGKR',
-  'KGGWWWWGGK',
-  '.KGWWWWGK.',
-  '.KGGCCGGK.',
-  'KRGGGGGGKR',
-  'KCRRRRRRCK',
+  '.KMMKKMMK.',
+  'KMWWWWWWMK',
+  'KWWQWWQWWK',
+  '.KWQQQQWK.',
+  '.KWQQQQWK.',
+  'KWWQWWQWWK',
+  'KMWWWWWWMK',
   '.KCCKKCCK.',
   '..KK..KK..',
 ];
@@ -468,22 +526,41 @@ function paintGridTexture(
   grid: readonly string[],
   palette: PaletteMap,
   pixelScale: number,
+  overwrite = false,
 ): void {
-  if (scene.textures.exists(key)) {
-    return;
-  }
   const rows = grid.length;
   const cols = grid[0]?.length ?? 1;
-  const canvasTex = scene.textures.createCanvas(
-    key,
-    cols * pixelScale,
-    rows * pixelScale,
-  );
+  const width = cols * pixelScale;
+  const height = rows * pixelScale;
+
+  let canvasTex: Phaser.Textures.CanvasTexture | null = null;
+
+  if (scene.textures.exists(key)) {
+    if (!overwrite) {
+      return;
+    }
+    const existing = scene.textures.get(key);
+    if (
+      existing instanceof Phaser.Textures.CanvasTexture &&
+      existing.width === width &&
+      existing.height === height
+    ) {
+      canvasTex = existing;
+    } else {
+      scene.textures.remove(key);
+    }
+  }
+
+  if (!canvasTex) {
+    canvasTex = scene.textures.createCanvas(key, width, height);
+  }
   if (!canvasTex) {
     return;
   }
+
   const ctx = canvasTex.getContext();
   ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, width, height);
 
   for (let y = 0; y < rows; y += 1) {
     const row = grid[y];
@@ -500,30 +577,68 @@ function paintGridTexture(
 }
 
 /**
+ * Dynamically builds (or repaints in-place) all 6 animation frames + 2 projectile frames
+ * for either the player or rival fighter from a FighterProfile.
+ */
+export function buildFighterTextures(
+  scene: Phaser.Scene,
+  side: 'player' | 'enemy',
+  profile: FighterProfile,
+  overwrite = true,
+): void {
+  const fighterScale = 4; // 16x22 -> 64x88 crisp retro sprites
+  const palette = buildPaletteMap(profile);
+
+  const keys =
+    side === 'player'
+      ? {
+          idle: RETRO_TEXTURE_KEYS.playerIdle,
+          run1: RETRO_TEXTURE_KEYS.playerRun1,
+          run2: RETRO_TEXTURE_KEYS.playerRun2,
+          jump: RETRO_TEXTURE_KEYS.playerJump,
+          shoot: RETRO_TEXTURE_KEYS.playerShoot,
+          hit: RETRO_TEXTURE_KEYS.playerHit,
+          proj1: RETRO_TEXTURE_KEYS.projPlayer1,
+          proj2: RETRO_TEXTURE_KEYS.projPlayer2,
+        }
+      : {
+          idle: RETRO_TEXTURE_KEYS.enemyIdle,
+          run1: RETRO_TEXTURE_KEYS.enemyRun1,
+          run2: RETRO_TEXTURE_KEYS.enemyRun2,
+          jump: RETRO_TEXTURE_KEYS.enemyJump,
+          shoot: RETRO_TEXTURE_KEYS.enemyShoot,
+          hit: RETRO_TEXTURE_KEYS.enemyHit,
+          proj1: RETRO_TEXTURE_KEYS.projEnemy1,
+          proj2: RETRO_TEXTURE_KEYS.projEnemy2,
+        };
+
+  const poses: PoseName[] = ['idle', 'run1', 'run2', 'jump', 'shoot', 'hit'];
+  for (const pose of poses) {
+    paintGridTexture(
+      scene,
+      keys[pose],
+      composeFighterGrid(profile, pose),
+      palette,
+      fighterScale,
+      overwrite,
+    );
+  }
+
+  paintGridTexture(scene, keys.proj1, PROJ_FRAME_1, palette, 2, overwrite);
+  paintGridTexture(scene, keys.proj2, PROJ_FRAME_2, palette, 2, overwrite);
+}
+
+/**
  * Generates all crisp 8-bit/16-bit procedural pixel sprites, projectiles,
  * clouds, and particle textures once per Phaser game instance.
  */
-export function ensureRetroTextures(scene: Phaser.Scene): void {
-  const fighterScale = 4; // 16x22 -> 64x88 crisp retro sprites
-
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerIdle, PLAYER_IDLE_GRID, PLAYER_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerRun1, PLAYER_RUN1_GRID, PLAYER_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerRun2, PLAYER_RUN2_GRID, PLAYER_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerJump, PLAYER_JUMP_GRID, PLAYER_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerShoot, PLAYER_SHOOT_GRID, PLAYER_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.playerHit, PLAYER_HIT_GRID, PLAYER_COLORS, fighterScale);
-
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyIdle, ENEMY_IDLE_GRID, ENEMY_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyRun1, ENEMY_RUN1_GRID, ENEMY_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyRun2, ENEMY_RUN2_GRID, ENEMY_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyJump, ENEMY_JUMP_GRID, ENEMY_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyShoot, ENEMY_SHOOT_GRID, ENEMY_COLORS, fighterScale);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.enemyHit, ENEMY_HIT_GRID, ENEMY_COLORS, fighterScale);
-
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.projPlayer1, PROJ_PLAYER_1, PLAYER_COLORS, 2);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.projPlayer2, PROJ_PLAYER_2, PLAYER_COLORS, 2);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.projEnemy1, PROJ_ENEMY_1, ENEMY_COLORS, 2);
-  paintGridTexture(scene, RETRO_TEXTURE_KEYS.projEnemy2, PROJ_ENEMY_2, ENEMY_COLORS, 2);
+export function ensureRetroTextures(
+  scene: Phaser.Scene,
+  playerProfile: FighterProfile = DEFAULT_PLAYER_PROFILE,
+  rivalProfile: FighterProfile = DEFAULT_RIVAL_PROFILE,
+): void {
+  buildFighterTextures(scene, 'player', playerProfile, false);
+  buildFighterTextures(scene, 'enemy', rivalProfile, false);
 
   paintGridTexture(scene, RETRO_TEXTURE_KEYS.cloudLarge, CLOUD_LARGE_GRID, CLOUD_COLORS, 4);
   paintGridTexture(scene, RETRO_TEXTURE_KEYS.cloudSmall, CLOUD_SMALL_GRID, CLOUD_COLORS, 4);

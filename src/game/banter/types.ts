@@ -1,4 +1,5 @@
 import type { CpuDifficulty } from '../ai/types';
+import type { GeminiTtsVoice } from '../forge/types';
 import type { InputSourceMode, MatchEndReason, MatchPhase } from '../types';
 
 export type BanterEventType =
@@ -26,6 +27,16 @@ export type CombatTelemetryEvent =
   | { type: 'player_shield_break' }
   | { type: 'enemy_shot_fired' }
   | { type: 'enemy_shot_hit'; outcome: 'damaged' | 'blocked' };
+
+export interface BanterRosterContext {
+  playerName: string;
+  playerTitle?: string;
+  playerDescription?: string;
+  rivalName: string;
+  rivalTitle?: string;
+  rivalPersona?: string;
+  rivalVoice?: GeminiTtsVoice;
+}
 
 export interface BanterTelemetryPayload {
   matchId: string;
@@ -68,6 +79,7 @@ export interface BanterTelemetryPayload {
   };
   recentLines: string[];
   includeAudio: boolean;
+  roster?: BanterRosterContext;
 }
 
 export interface BanterResponsePayload {

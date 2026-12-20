@@ -7,6 +7,14 @@ import { RetroSfx } from './game/audio/RetroSfx';
 import { BanterController } from './game/banter/BanterController';
 import type { BanterDisplayState } from './game/banter/types';
 import { DEFAULT_GAME_CONFIG } from './game/config';
+import {
+  DEFAULT_PLAYER_PROFILE,
+  DEFAULT_RIVAL_PROFILE,
+  buildInstantDefaultRoster,
+  forgeFightersApi,
+  type FighterProfile,
+  type RivalFighterProfile,
+} from './game/forge/types';
 import { WebcamGestureTracker } from './game/gestures/WebcamGestureTracker';
 import type {
   ShootTriggerMode,
@@ -31,10 +39,11 @@ function getOutcomeLabel(snapshot: MatchSnapshot): string {
   return '';
 }
 
-function getOutcomeReason(snapshot: MatchSnapshot): string {
+function getOutcomeReason(snapshot: MatchSnapshot, rivalName: string): string {
+  const rival = rivalName.toUpperCase();
   if (snapshot.endReason === 'ko') {
-    if (snapshot.phase === 'victory') return 'Rival CPU knocked out.';
-    if (snapshot.phase === 'defeat') return 'You were knocked out by the Rival CPU.';
+    if (snapshot.phase === 'victory') return `${rival} knocked out.`;
+    if (snapshot.phase === 'defeat') return `You were knocked out by ${rival}.`;
     return 'Double knockout.';
   }
   if (snapshot.endReason === 'timeout_hp') {
@@ -70,6 +79,19 @@ export function App() {
 
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(INITIAL_SNAPSHOT);
   const [sfxMuted, setSfxMuted] = useState(false);
+  const [playerNameInput, setPlayerNameInput] = useState('');
+  const [playerDescInput, setPlayerDescInput] = useState('');
+  const [rivalNameInput, setRivalNameInput] = useState('');
+  const [rivalDescInput, setRivalDescInput] = useState('');
+  const [playerProfile, setPlayerProfile] = useState<FighterProfile>(
+    DEFAULT_PLAYER_PROFILE,
+  );
+  const [rivalProfile, setRivalProfile] = useState<RivalFighterProfile>(
+    DEFAULT_RIVAL_PROFILE,
+  );
+  const [isForging, setIsForging] = useState(false);
+  const [forgeNote, setForgeNote] = useState<string | null>(null);
+  const lastForgedKeyRef = useRef<string>('');
   const [banterState, setBanterState] = useState<BanterDisplayState>(() => {
     const temp = new BanterController({ onStateChange: () => undefined });
     return temp.getState();
@@ -158,9 +180,71 @@ export function App() {
     };
   }, []);
 
-  const handleStart = () => {
+  const handleStart = async () => {
+    if (isForging) return;
+
+    const pName = playerNameInput.trim();
+    const pDesc = playerDescInput.trim();
+    const rName = rivalNameInput.trim();
+    const rDesc = rivalDescInput.trim();
+    const forgeKey = `${pName}|${pDesc}|${rName}|${rDesc}`;
+
+    let nextPlayer = playerProfile;
+    let nextRival = rivalProfile;
+
+    if (!pDesc && !rDesc) {
+      const defaults = buildInstantDefaultRoster(pName, rName);
+      nextPlayer = defaults.player;
+      nextRival = defaults.rival;
+      lastForgedKeyRef.current = forgeKey;
+      setForgeNote(null);
+    } else if (forgeKey !== lastForgedKeyRef.current) {
+      setIsForging(true);
+      setForgeNote('Forging custom pixel fighters with Gemini…');
+      try {
+        const result = await forgeFightersApi({
+          playerName: pName,
+          playerDescription: pDesc,
+          rivalName: rName,
+          rivalDescription: rDesc,
+        });
+        nextPlayer = result.player;
+        nextRival = result.rival;
+        lastForgedKeyRef.current = forgeKey;
+        setForgeNote(null);
+      } finally {
+        setIsForging(false);
+      }
+    }
+
+    setPlayerProfile(nextPlayer);
+    setRivalProfile(nextRival);
+    sceneRef.current?.setFighterProfiles(nextPlayer, nextRival);
+    banterRef.current?.setRoster(nextPlayer, nextRival);
     trackerRef.current?.resetTransientState();
     sceneRef.current?.start();
+  };
+
+  const handleResetForgeInputs = () => {
+    setPlayerNameInput('');
+    setPlayerDescInput('');
+    setRivalNameInput('');
+    setRivalDescInput('');
+    setForgeNote(null);
+    lastForgedKeyRef.current = '';
+    setPlayerProfile(DEFAULT_PLAYER_PROFILE);
+    setRivalProfile(DEFAULT_RIVAL_PROFILE);
+    sceneRef.current?.setFighterProfiles(
+      DEFAULT_PLAYER_PROFILE,
+      DEFAULT_RIVAL_PROFILE,
+    );
+    banterRef.current?.setRoster(DEFAULT_PLAYER_PROFILE, DEFAULT_RIVAL_PROFILE);
+  };
+
+  const handleEditFighters = () => {
+    banterRef.current?.resetForNewMatch();
+    trackerRef.current?.resetTransientState();
+    sceneRef.current?.returnToReady();
   };
 
   const handleRestart = () => {
@@ -236,12 +320,24 @@ export function App() {
   const enemyShieldPct =
     (snapshot.enemy.shieldEnergy / snapshot.enemy.shieldMaxEnergy) * 100;
 
+  const hasCustomForgeInput =
+    playerNameInput.trim().length > 0 ||
+    playerDescInput.trim().length > 0 ||
+    rivalNameInput.trim().length > 0 ||
+    rivalDescInput.trim().length > 0;
+
   return (
     <div className="app-shell">
       <header className="hud-bar">
         <div className="fighter-hud">
           <div className="hud-label-row">
-            <span className="fighter-name player">BOLT · P1</span>
+            <span
+              className="fighter-name player"
+              style={{ color: playerProfile.palette.highlight }}
+              title={playerProfile.title}
+            >
+              {playerProfile.name.toUpperCase()} · P1
+            </span>
             <span className="hud-number">
               {snapshot.player.hp}/{snapshot.player.maxHp} HP
             </span>
@@ -254,7 +350,11 @@ export function App() {
           </div>
           <div className="sub-stats">
             <span className="ammo-readout">
-              <span className="ammo-orb player" aria-hidden="true" />
+              <span
+                className="ammo-orb player"
+                style={{ backgroundColor: playerProfile.palette.projectileGlow }}
+                aria-hidden="true"
+              />
               x<strong>{snapshot.player.ammo}</strong>/{snapshot.player.maxAmmo}
             </span>
             <span className={snapshot.player.shieldLocked ? 'warn' : ''}>
@@ -295,7 +395,13 @@ export function App() {
               <span className="cpu-tactic-pill">
                 {snapshot.cpu.behaviorState.toUpperCase()}
               </span>
-              <span className="fighter-name enemy">VEX · CPU</span>
+              <span
+                className="fighter-name enemy"
+                style={{ color: rivalProfile.palette.highlight }}
+                title={`${rivalProfile.title} · Voice: ${rivalProfile.voice}`}
+              >
+                {rivalProfile.name.toUpperCase()} · CPU
+              </span>
             </span>
           </div>
           <div className="bar-track segmented">
@@ -314,7 +420,11 @@ export function App() {
                   : ''}
             </span>
             <span className="ammo-readout">
-              <span className="ammo-orb enemy" aria-hidden="true" />
+              <span
+                className="ammo-orb enemy"
+                style={{ backgroundColor: rivalProfile.palette.projectileGlow }}
+                aria-hidden="true"
+              />
               x<strong>{snapshot.enemy.ammo}</strong>/{snapshot.enemy.maxAmmo}
             </span>
           </div>
@@ -336,17 +446,86 @@ export function App() {
 
           {snapshot.phase === 'ready' && (
             <div className="overlay">
-              <div className="overlay-card">
+              <div className="overlay-card forge-card">
                 <span className="overlay-badge">WORLD 1-1 · OVERWORLD ARENA</span>
                 <h1>MOTIONBOUND: RIVALS</h1>
                 <p className="subtitle">
-                  16-Bit Gesture Duel vs Gemini-Voiced Rival VEX
+                  16-Bit Gesture Duel vs Gemini-Voiced Rival
                 </p>
-                <p className="note">
-                  Control BOLT with two-hand webcam gestures or keyboard &amp;
-                  mouse while VEX reacts to your every whiff, block, and streak
-                  with live spoken trash-talk.
-                </p>
+
+                <div className="forge-section">
+                  <div className="forge-header">
+                    <span className="forge-title">
+                      AI FIGHTER FORGE <span className="forge-opt">(Optional)</span>
+                    </span>
+                    {hasCustomForgeInput ? (
+                      <button
+                        type="button"
+                        className="forge-reset-btn"
+                        onClick={handleResetForgeInputs}
+                        disabled={isForging}
+                      >
+                        Reset Defaults
+                      </button>
+                    ) : (
+                      <span className="forge-hint">
+                        Leave blank for default BOLT vs VEX
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="forge-grid">
+                    <div className="forge-col player">
+                      <span className="forge-col-label player">YOUR FIGHTER · P1</span>
+                      <input
+                        type="text"
+                        className="forge-input"
+                        placeholder="Name (default: BOLT)"
+                        maxLength={16}
+                        value={playerNameInput}
+                        onChange={(e) => setPlayerNameInput(e.target.value)}
+                        disabled={isForging}
+                        aria-label="Your fighter name"
+                      />
+                      <input
+                        type="text"
+                        className="forge-input"
+                        placeholder="Look/vibe (e.g. cyber ninja, gold visor)"
+                        maxLength={140}
+                        value={playerDescInput}
+                        onChange={(e) => setPlayerDescInput(e.target.value)}
+                        disabled={isForging}
+                        aria-label="Your fighter description"
+                      />
+                    </div>
+
+                    <div className="forge-col enemy">
+                      <span className="forge-col-label enemy">RIVAL · CPU</span>
+                      <input
+                        type="text"
+                        className="forge-input"
+                        placeholder="Name (default: VEX)"
+                        maxLength={16}
+                        value={rivalNameInput}
+                        onChange={(e) => setRivalNameInput(e.target.value)}
+                        disabled={isForging}
+                        aria-label="Rival fighter name"
+                      />
+                      <input
+                        type="text"
+                        className="forge-input"
+                        placeholder="Look & style (e.g. smug purple wizard king)"
+                        maxLength={140}
+                        value={rivalDescInput}
+                        onChange={(e) => setRivalDescInput(e.target.value)}
+                        disabled={isForging}
+                        aria-label="Rival fighter description"
+                      />
+                    </div>
+                  </div>
+                  {forgeNote && <p className="forge-status">{forgeNote}</p>}
+                </div>
+
                 <div className="difficulty-picker">
                   <span className="difficulty-label">CPU Difficulty</span>
                   <div className="difficulty-group" role="group" aria-label="CPU Difficulty">
@@ -356,6 +535,7 @@ export function App() {
                         type="button"
                         className={`diff-btn ${snapshot.cpu.difficulty === opt.value ? 'active' : ''}`}
                         onClick={() => handleDifficultyChange(opt.value)}
+                        disabled={isForging}
                       >
                         {opt.label}
                       </button>
@@ -369,6 +549,7 @@ export function App() {
                       className="btn ghost"
                       onClick={handleEnableWebcam}
                       disabled={
+                        isForging ||
                         webcamStatus.lifecycle === 'loading-model' ||
                         webcamStatus.lifecycle === 'requesting-camera'
                       }
@@ -379,9 +560,10 @@ export function App() {
                   <button
                     type="button"
                     className="btn primary"
-                    onClick={handleStart}
+                    onClick={() => void handleStart()}
+                    disabled={isForging}
                   >
-                    Start Match
+                    {isForging ? 'Forging Fighters…' : 'Start Match'}
                   </button>
                 </div>
               </div>
@@ -394,7 +576,9 @@ export function App() {
                 <h1 className={`outcome ${snapshot.phase}`}>
                   {getOutcomeLabel(snapshot)}
                 </h1>
-                <p className="subtitle">{getOutcomeReason(snapshot)}</p>
+                <p className="subtitle">
+                  {getOutcomeReason(snapshot, rivalProfile.name)}
+                </p>
                 <div className="stats-grid">
                   <div>
                     <span className="stat-label">Shots Fired</span>
@@ -413,13 +597,22 @@ export function App() {
                     <strong>{formatClock(snapshot.timeRemainingSeconds)}</strong>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={handleRestart}
-                >
-                  Restart Match
-                </button>
+                <div className="overlay-actions">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={handleEditFighters}
+                  >
+                    Edit Fighters
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={handleRestart}
+                  >
+                    Restart Match
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -483,6 +676,14 @@ export function App() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={handleEditFighters}
+            disabled={snapshot.phase === 'ready'}
+          >
+            Fighters
+          </button>
           <button
             type="button"
             className="btn ghost"

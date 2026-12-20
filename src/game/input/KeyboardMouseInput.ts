@@ -90,6 +90,17 @@ export class KeyboardMouseInput implements InputAdapter {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+
     const isGameKey =
       event.code === 'ArrowLeft' ||
       event.code === 'ArrowRight' ||

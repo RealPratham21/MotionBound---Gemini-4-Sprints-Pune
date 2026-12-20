@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`, branch `phase-5-cloud-run`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), and Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX). Adaptive CPU strategy (Feature A) and optional Rival Creator (Feature C) can be added next.
+**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX), and **Phase 6B (AI Fighter Forge on branch `phase-6b-fighter-forge`, pending review/redeploy)**.
 
 ## 1. Instructions for the coding agent
 
@@ -257,6 +257,17 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - Live `POST /api/banter` returned `source: "gemini-live"`, `audioStatus: "gemini-tts"`, and full `audio/wav` speech payload.
 - **Pending manual browser verification:**
   - Open the live HTTPS URL in Chrome/Edge (including an incognito/separate profile) to manually verify camera permission prompt, two-hand tracking, spoken VEX voice playback, chiptune SFX, and full match + restart.
+
+### Phase 6B — Instant 16-Bit AI Fighter Forge (branch `phase-6b-fighter-forge`)
+
+- **Implemented:**
+  - Pre-match optional **AI Fighter Forge** on the Start Screen (`src/App.tsx`, `src/index.css`) letting the player optionally enter a **Name** and **Look/Vibe** for **Your Fighter (P1)** and/or **Rival (CPU)** before hitting **Start Match** (plus `Reset Defaults` and `Edit Fighters` / `Fighters` navigation).
+  - **Zero-delay defaults:** Leaving both descriptions blank skips any network call and launches instantaneously with **BOLT** vs **VEX** (while still honoring custom fighter names!).
+  - Backend `POST /api/forge` endpoint (`server/forgeTypes.ts`, `server/forgeService.ts`, `server/app.ts`, `server/index.ts`) powered by `gemini-3.5-flash-lite` (`thinking_level: "minimal"`, strict JSON Schema) generating high-contrast 10-color pixel palettes, headgear (`cap | horns | crown | hood | visor | wizard_hat | samurai | mohawk`), accessories (`none | scarf | cape | wings | jetpack | halo`), custom projectile/shield colors, and for the Rival: in-character trash-talk `persona`, matched Gemini TTS `voice` (`Puck | Fenrir | Charon | Kore`), and fair bounded `strategyProfile` (`aggression` strictly clamped `0.25–0.85`; zero HP/damage/cooldown buffs). Includes deterministic keyword-aware local fallback if offline or missing API key.
+  - Dynamic 16-bit pixel sprite composer (`src/game/visuals/RetroPixelArt.ts` — `buildFighterTextures`) repainting all 6 animated poses (`idle`, `run1`, `run2`, `jump`, `shoot`, `hit`) + 2 spinning projectile frames in-place on Phaser `CanvasTexture`s with exact `64×88` / `48×76` hitbox preservation.
+  - Roster-aware live banter (`server/prompts.ts`, `server/validation.ts`, `server/geminiBanterService.ts`, `src/game/banter/BanterController.ts`): forged Rival speaks in-character using their custom name, persona, and chosen Gemini TTS voice while roasting the player by their chosen name!
+  - Input focus guard in `KeyboardMouseInput` & `ArenaScene` so typing spaces/arrow keys/`R` into Forge inputs never triggers game hotkeys.
+  - Automated unit tests (`server/forge.test.ts`).
 
 ### Phase 6A — 16-Bit Retro Overworld Visuals & Chiptune SFX (branch `phase-6-retro-visuals`)
 

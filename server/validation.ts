@@ -1,12 +1,23 @@
 import {
+  GEMINI_TTS_VOICES,
+  type GeminiTtsVoice,
+} from './forgeTypes.js';
+import {
+  sanitizeDescription,
+  sanitizeFighterName,
+} from './forgeService.js';
+import {
   BANTER_EVENT_TYPES,
   type BanterDifficulty,
   type BanterEndReason,
   type BanterEventType,
   type BanterInputMode,
   type BanterMatchPhase,
+  type BanterRosterContext,
   type BanterTelemetryRequest,
 } from './types.js';
+
+const VOICE_SET = new Set<string>(GEMINI_TTS_VOICES);
 
 const EVENT_SET = new Set<string>(BANTER_EVENT_TYPES);
 const PHASE_SET = new Set<string>(['playing', 'victory', 'defeat', 'draw']);
@@ -109,6 +120,30 @@ export function validateBanterRequest(
     }
   }
 
+  let roster: BanterRosterContext | undefined;
+  const rosterRaw = asRecord(root.roster);
+  if (rosterRaw) {
+    const playerName = sanitizeFighterName(rosterRaw.playerName, 16) || 'BOLT';
+    const rivalName = sanitizeFighterName(rosterRaw.rivalName, 16) || 'VEX';
+    const playerTitle = sanitizeDescription(rosterRaw.playerTitle, 40);
+    const playerDescription = sanitizeDescription(rosterRaw.playerDescription, 160);
+    const rivalTitle = sanitizeDescription(rosterRaw.rivalTitle, 40);
+    const rivalPersona = sanitizeDescription(rosterRaw.rivalPersona, 200);
+    const rivalVoice: GeminiTtsVoice | undefined =
+      typeof rosterRaw.rivalVoice === 'string' && VOICE_SET.has(rosterRaw.rivalVoice)
+        ? (rosterRaw.rivalVoice as GeminiTtsVoice)
+        : undefined;
+    roster = {
+      playerName,
+      playerTitle: playerTitle || undefined,
+      playerDescription: playerDescription || undefined,
+      rivalName,
+      rivalTitle: rivalTitle || undefined,
+      rivalPersona: rivalPersona || undefined,
+      rivalVoice,
+    };
+  }
+
   return {
     ok: true,
     data: {
@@ -152,6 +187,7 @@ export function validateBanterRequest(
       },
       recentLines,
       includeAudio: root.includeAudio !== false,
+      roster,
     },
   };
 }
@@ -281,23 +317,27 @@ export function parseAndValidateModelOutput(
 export function buildLocalFallbackBanter(
   telemetry: BanterTelemetryRequest,
 ): ParsedBanterOutput {
-  const { player, enemy, event, phase, inputMode } = telemetry;
+  const { player, enemy, event, phase, inputMode, roster } = telemetry;
   const accuracy =
     player.shotsFired > 0
       ? Math.round((player.shotsHit / player.shotsFired) * 100)
       : 0;
   const isGesture = inputMode === 'gesture';
+  const playerTag =
+    roster?.playerName && roster.playerName.toUpperCase() !== 'BOLT'
+      ? `${roster.playerName}, `
+      : '';
 
   const candidatesByEvent: Record<BanterEventType, Array<{ line: string; style: string }>> = {
     match_start: [
       {
         line: isGesture
-          ? 'Both hands up already? Hope your aim is steadier than your posture.'
-          : 'Keyboard and mouse? Bold choice to lose with training wheels.',
+          ? `${playerTag}Both hands up already? Hope your aim is steadier than your posture.`
+          : `${playerTag}Keyboard and mouse? Bold choice to lose with training wheels.`,
         style: 'cocky amused smirk',
       },
       {
-        line: 'Twenty bullets, ninety seconds, zero chance you survive my pace.',
+        line: `${playerTag}Twenty bullets, ninety seconds, zero chance you survive my pace.`,
         style: 'cold smug confidence',
       },
     ],

@@ -1,6 +1,7 @@
 import type { MatchSnapshot } from '../types';
 import type {
   BanterEventType,
+  BanterRosterContext,
   BanterTelemetryPayload,
   CombatTelemetryEvent,
 } from './types';
@@ -317,6 +318,7 @@ export class BanterTelemetryTracker {
     snapshot: MatchSnapshot,
     recentLines: readonly string[],
     includeAudio: boolean,
+    roster?: BanterRosterContext,
   ): BanterTelemetryPayload {
     const phase = snapshot.phase === 'ready' ? 'playing' : snapshot.phase;
     return {
@@ -360,6 +362,7 @@ export class BanterTelemetryTracker {
       },
       recentLines: recentLines.slice(-8),
       includeAudio,
+      roster,
     };
   }
 }
