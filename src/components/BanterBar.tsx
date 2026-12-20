@@ -2,8 +2,10 @@ import type { BanterDisplayState } from '../game/banter/types';
 
 export interface BanterBarProps {
   banter: BanterDisplayState;
+  bgmMuted: boolean;
   sfxMuted: boolean;
   onToggleMute: () => void;
+  onToggleBgmMute: () => void;
   onToggleSfxMute: () => void;
 }
 
@@ -29,8 +31,10 @@ function getStatusBadge(status: BanterDisplayState['status']): {
 
 export function BanterBar({
   banter,
+  bgmMuted,
   sfxMuted,
   onToggleMute,
+  onToggleBgmMute,
   onToggleSfxMute,
 }: BanterBarProps) {
   const badge = getStatusBadge(banter.status);
@@ -71,6 +75,14 @@ export function BanterBar({
         >
           {badge.label}
         </span>
+        <button
+          type="button"
+          className={`btn ghost banter-mute-btn ${bgmMuted ? 'muted' : ''}`}
+          onClick={onToggleBgmMute}
+          aria-pressed={bgmMuted}
+        >
+          {bgmMuted ? 'Music: Off' : 'Music: On'}
+        </button>
         <button
           type="button"
           className={`btn ghost banter-mute-btn ${sfxMuted ? 'muted' : ''}`}

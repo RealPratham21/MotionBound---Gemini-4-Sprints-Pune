@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import { BanterBar } from './components/BanterBar';
 import { WebcamPanel } from './components/WebcamPanel';
 import type { CpuDifficulty } from './game/ai/types';
+import { RetroBgm } from './game/audio/RetroBgm';
 import { RetroSfx } from './game/audio/RetroSfx';
 import { BanterController } from './game/banter/BanterController';
 import type { BanterDisplayState } from './game/banter/types';
@@ -76,8 +77,10 @@ export function App() {
   const trackerRef = useRef<WebcamGestureTracker | null>(null);
   const banterRef = useRef<BanterController | null>(null);
   const sfxRef = useRef<RetroSfx | null>(null);
+  const bgmRef = useRef<RetroBgm | null>(null);
 
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(INITIAL_SNAPSHOT);
+  const [bgmMuted, setBgmMuted] = useState(false);
   const [sfxMuted, setSfxMuted] = useState(false);
   const [playerNameInput, setPlayerNameInput] = useState('');
   const [playerDescInput, setPlayerDescInput] = useState('');
@@ -133,6 +136,9 @@ export function App() {
     const sfx = new RetroSfx();
     sfxRef.current = sfx;
 
+    const bgm = new RetroBgm();
+    bgmRef.current = bgm;
+
     const scene = new ArenaScene({
       onSnapshot: (next) => {
         setSnapshot(next);
@@ -170,6 +176,8 @@ export function App() {
     return () => {
       banter.dispose();
       banterRef.current = null;
+      bgm.dispose();
+      bgmRef.current = null;
       sfx.dispose();
       sfxRef.current = null;
       tracker.dispose();
@@ -180,8 +188,39 @@ export function App() {
     };
   }, []);
 
+  // Auto-duck BGM smoothly whenever Gemini's spoken rival voice is talking
+  useEffect(() => {
+    bgmRef.current?.setDucked(banterState.isSpeaking);
+  }, [banterState.isSpeaking]);
+
+  // Sync BGM tempo (Final 20s Hurry Up!) and phase transitions
+  useEffect(() => {
+    const bgm = bgmRef.current;
+    if (!bgm) return;
+    if (snapshot.phase === 'playing') {
+      bgm.setSoftMode(false);
+      bgm.setHurryUp(snapshot.timeRemainingSeconds <= 20);
+      if (!bgm.isPlaying()) {
+        bgm.start(false);
+      }
+    } else if (
+      snapshot.phase === 'victory' ||
+      snapshot.phase === 'defeat' ||
+      snapshot.phase === 'draw'
+    ) {
+      bgm.stop();
+    } else if (snapshot.phase === 'ready') {
+      bgm.setHurryUp(false);
+      bgm.setSoftMode(true);
+    }
+  }, [snapshot.phase, snapshot.timeRemainingSeconds]);
+
   const handleStart = async () => {
     if (isForging) return;
+
+    // Unlock Web Audio BGM synchronously inside the user gesture
+    bgmRef.current?.setSoftMode(true);
+    bgmRef.current?.start(false);
 
     const pName = playerNameInput.trim();
     const pDesc = playerDescInput.trim();
@@ -221,6 +260,9 @@ export function App() {
     setRivalProfile(nextRival);
     sceneRef.current?.setFighterProfiles(nextPlayer, nextRival);
     banterRef.current?.setRoster(nextPlayer, nextRival);
+    bgmRef.current?.setSoftMode(false);
+    bgmRef.current?.setHurryUp(false);
+    bgmRef.current?.start(true);
     trackerRef.current?.resetTransientState();
     sceneRef.current?.start();
   };
@@ -244,11 +286,17 @@ export function App() {
   const handleEditFighters = () => {
     banterRef.current?.resetForNewMatch();
     trackerRef.current?.resetTransientState();
+    bgmRef.current?.setHurryUp(false);
+    bgmRef.current?.setSoftMode(true);
+    bgmRef.current?.start(false);
     sceneRef.current?.returnToReady();
   };
 
   const handleRestart = () => {
     trackerRef.current?.resetTransientState();
+    bgmRef.current?.setSoftMode(false);
+    bgmRef.current?.setHurryUp(false);
+    bgmRef.current?.start(true);
     sceneRef.current?.restartMatch();
   };
 
@@ -258,6 +306,17 @@ export function App() {
 
   const handleToggleBanterMute = () => {
     banterRef.current?.toggleMute();
+  };
+
+  const handleToggleBgmMute = () => {
+    const bgm = bgmRef.current;
+    if (!bgm) return;
+    const nextMuted = bgm.toggleMute();
+    setBgmMuted(nextMuted);
+    if (!nextMuted && !bgm.isPlaying()) {
+      bgm.setSoftMode(snapshot.phase === 'ready');
+      bgm.start(false);
+    }
   };
 
   const handleToggleSfxMute = () => {
@@ -636,8 +695,10 @@ export function App() {
 
       <BanterBar
         banter={banterState}
+        bgmMuted={bgmMuted}
         sfxMuted={sfxMuted}
         onToggleMute={handleToggleBanterMute}
+        onToggleBgmMute={handleToggleBgmMute}
         onToggleSfxMute={handleToggleSfxMute}
       />
 

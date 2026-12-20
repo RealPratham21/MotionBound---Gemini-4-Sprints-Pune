@@ -5,7 +5,7 @@
 **Project:** Gemini Idea Sprints — Gaming track  
 **Registration name:** Shadowbound  
 **Working product name:** Motionbound: Rivals  
-**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX), and **Phase 6B (AI Fighter Forge on branch `phase-6b-fighter-forge`, pending review/redeploy)**.
+**Status:** Deployed live on Google Cloud Run (`https://motionbound-rivals-1086219815815.asia-south1.run.app`) with Phases 1–3, Phase 4B (live Gemini contextual sledging + `gemini-3.8-flash-lite-tts` voice), Phase 6A (16-bit retro overworld visuals + 8-bit chiptune SFX), Phase 6B (AI Fighter Forge), and **Phase 6C (16-bit Overworld Chiptune BGM with voice auto-ducking on branch `phase-6c-retro-bgm`, pending review)**.
 
 ## 1. Instructions for the coding agent
 
@@ -257,6 +257,14 @@ Start **Phase 1 only**. Set up the minimal runnable React/TypeScript/Phaser proj
   - Live `POST /api/banter` returned `source: "gemini-live"`, `audioStatus: "gemini-tts"`, and full `audio/wav` speech payload.
 - **Pending manual browser verification:**
   - Open the live HTTPS URL in Chrome/Edge (including an incognito/separate profile) to manually verify camera permission prompt, two-hand tracking, spoken VEX voice playback, chiptune SFX, and full match + restart.
+
+### Phase 6C — 16-Bit Overworld Chiptune BGM (branch `phase-6c-retro-bgm`)
+
+- **Implemented:**
+  - Zero-dependency Web Audio 16-bit overworld music sequencer (`src/game/audio/RetroBgm.ts`) playing a 100% original 8-bar bouncy arcade loop (low-pass filtered square lead, triangle arpeggio harmony, bouncy oom-pah triangle bassline, and crisp light percussion) with lookahead Web Audio clock scheduling.
+  - **Voice auto-ducking:** Automatically ducks BGM volume smoothly (~24%) whenever Gemini's spoken rival voice (`banterState.isSpeaking`) is active, then fades smoothly back up once the rival finishes talking.
+  - **Final 20s Hurry Up!** Automatically boosts tempo (`136 → 158 BPM`) during the final 20 seconds of a match, stops cleanly on match end so victory/defeat fanfares shine, and drops to a softer volume (`60%`) when returning to the Fighter Forge screen.
+  - Independent **`Music: On / Off`** toggle in `BanterBar` alongside `SFX` and `Voice`, plus unit tests (`src/game/audio/RetroBgm.test.ts`).
 
 ### Phase 6B — Instant 16-Bit AI Fighter Forge (branch `phase-6b-fighter-forge`)
 
